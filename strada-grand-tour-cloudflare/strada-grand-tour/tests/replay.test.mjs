@@ -50,3 +50,65 @@ test('playback interpolates from snapshots without changing them or blending the
   assert.equal(replayFrame(frames,3).state.spinLeft,1.08);
   assert.equal(frames[0].state.distance,1000);
 });
+
+test('TV tyre contact points follow the same road projection across uphill and downhill grades',async()=>{
+  const [{camera,televisionPose},{televisionCarPoint},{METRES,SEGMENT,startDriver}]=await Promise.all([
+    import('../web/render.js'),import('../web/cars.js'),import('../web/data.js')
+  ]);
+  const width=1280,u=34,lane=.45;
+  for(const grade of [-.21,0,.24])for(const shot of ['jump','pass','crash','finish']){
+    const track=Array.from({length:110},(_,i)=>({x:0,z:i*METRES,y:i*METRES*grade,heading:0,curve:0}));
+    const state={...startDriver(lane),distance:u*SEGMENT,speed:5600};
+    const cam=camera(track,state,width,720,0,3,{},1/60,shot);
+    const origin=televisionPose(cam,track,state.distance,lane,0,width);
+    for(const axle of [-1.17,1.17]){
+      const x=axle*origin.tvPose.roadSin,z=axle*origin.tvPose.roadCos;
+      const [px,py]=televisionCarPoint(x,0,z,origin.depth,origin.tvPose);
+      const screen=[origin.x+px*cam.focal/origin.depth,origin.y+py*cam.focal/origin.depth];
+      const contact=cam.project({x:0,z:u*METRES+axle,y:(u*METRES+axle)*grade,heading:0}).at(lane);
+      assert.ok(Math.hypot(screen[0]-contact[0],screen[1]-contact[1])<1e-7,[grade,shot,axle]);
+    }
+  }
+});
+
+test('TV tracking stays continuous across the former 44-segment cuts',async()=>{
+  const [{camera},{buildTrack,SEGMENT,startDriver}]=await Promise.all([import('../web/render.js'),import('../web/data.js')]);
+  const track=buildTrack(4),motion={},W=1100,H=690;
+  let previous=null;
+  for(let u=345;u<448;u+=.25){
+    const state={...startDriver(.38),distance:u*SEGMENT,speed:6100};
+    const cam=camera(track,state,W,H,0,3,motion,1/60,'jump');
+    const idx=Math.floor(u), p=cam.project(track[idx]).at(state.x);
+    assert.ok(p[0]>W*.25&&p[0]<W*.77&&p[1]>H*.25&&p[1]<H*.82);
+    if(previous)assert.ok(Math.hypot(p[0]-previous[0],p[1]-previous[1])<30);
+    previous=p;
+  }
+});
+
+test('smooth replay motion never overshoots a planted axle or rewinds a speeding car',()=>{
+  const reel=new RaceHighlights();
+  for(const [i,x] of [.1,.4,.37,.31,.22].entries()){
+    reel.sample(i*.1,{x,distance:[0,80,170,295,390][i],jump:[0,0,.45,.2,0][i]},[],new Set(i===4?['finish']:[]));
+  }
+  const {frames}=reel.clips.get('finish');
+  let previous=0;
+  for(let t=0;t<=.4;t+=.002){
+    const f=replayFrame(frames,t).state;
+    assert.ok(f.distance>=previous&&f.x>=.1&&f.x<=.4&&f.jump>=0&&f.jump<=.45);
+    previous=f.distance;
+  }
+});
+
+test('TV keeps rivals in the rear of a passing shot and paints the nearer car last',async()=>{
+  const [{camera,televisionLineup},{buildTrack,SEGMENT,startDriver}]=await Promise.all([
+    import('../web/render.js'),import('../web/data.js')
+  ]);
+  const track=buildTrack(4),state={...startDriver(-.2),distance:396*SEGMENT,speed:5600};
+  const W=1280,H=720;
+  const cam=camera(track,state,W,H,0,3,{},1/60,'pass');
+  const passed={...startDriver(.34),car:4,distance:state.distance-1200,speed:5100};
+  const side={...startDriver(.22),car:5,distance:state.distance+120,speed:5500};
+  const lineup=televisionLineup(cam,track,state,[passed,side],W,H);
+  assert.ok(lineup.some(({car})=>car===passed));
+  assert.ok(lineup.findIndex(({car})=>car===side)>lineup.findIndex(({car})=>car===state));
+});

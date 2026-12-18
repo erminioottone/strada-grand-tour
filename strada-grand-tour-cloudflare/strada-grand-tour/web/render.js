@@ -36,7 +36,7 @@ function sample(track,u){
   const a=track[i],b=track[i+1];
   return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t),heading:mix(a.heading,b.heading,t)};
 }
-export function camera(track,state,W,H,boost,view=0,motion={},dt=1/60){
+export function camera(track,state,W,H,boost,view=0,motion={},dt=1/60,shot='pass'){
   const u=state.distance/SEGMENT;
   const road=sample(track,u);
   const ahead=sample(track,u+10);
@@ -55,24 +55,25 @@ export function camera(track,state,W,H,boost,view=0,motion={},dt=1/60){
     focal=Math.min(H*.83,W*.83);side=state.x*HALF_ROAD;
     heading=mix(road.heading,ahead.heading,.17)+state.slide*.09+state.turn*.027;
   }else if(view===3){
-    // Fixed roadside tripod per section. Pan with the car, then cut to the next tripod.
-    sector=Math.floor(u/44);
-    // A bump can move the simulation back slightly. Don't cut to the previous
-    // camera and back again while two cars cross a shot boundary.
-    if(motion.view===view&&sector===motion.sector-1&&u>motion.sector*44-4)sector=motion.sector;
-    const shot=sample(track,Math.max(0,sector*44-1));
-    const dir=sector%2?1:-1, edge=dir*10.8;
-    anchor={x:shot.x+Math.cos(shot.heading)*edge-Math.sin(shot.heading)*14,
-      y:shot.y,z:shot.z-Math.sin(shot.heading)*edge-Math.cos(shot.heading)*14};
-    const look=sample(track,u+.9+state.speed/5200);
-    heading=Math.atan2(look.x-anchor.x+Math.cos(road.heading)*state.x*2.7,
-      look.z-anchor.z-Math.sin(road.heading)*state.x*2.7);
-    height=4.8;back=0;side=0;slope=0;
-    const dist=Math.hypot(road.x-anchor.x,road.z-anchor.z);
-    const aimY=road.y+.7;
-    tilt=Math.atan2(anchor.y+height-aimY,Math.max(9,dist));
-    focal=Math.min(H*1.02,W*.91)*clamp(dist/26,.86,2.35);
+    // A continuous tracking shot lasts one highlight. Moving the anchor
+    // with the road avoids the old mid-jump cuts at fixed track intervals.
+    const rigs={jump:[-12,16,5.7,1.8],pass:[14,13,4.7,2.4],
+      crash:[-15,19,7.1,1.2],finish:[11,17,5.0,2.2]};
+    const [edge,trail,lift,lead]=rigs[shot]||rigs.pass;
+    const behind=sample(track,u-trail/METRES);
+    const headingBase=mix(behind.heading,road.heading,.72);
+    const lane=state.x*HALF_ROAD;
+    anchor={x:behind.x+Math.cos(headingBase)*edge,
+      y:behind.y,z:behind.z-Math.sin(headingBase)*edge};
+    const look=sample(track,u+lead);
+    const dx=look.x-anchor.x+Math.cos(road.heading)*lane*.62;
+    const dz=look.z-anchor.z-Math.sin(road.heading)*lane*.62;
+    heading=Math.atan2(dx,dz);
+    height=lift;back=0;side=0;slope=0;
+    tilt=Math.atan2(anchor.y+height-look.y-.78-state.jump*.33,Math.max(9,Math.hypot(dx,dz)));
+    focal=Math.min(H*.94,W*1.14);
     horizon=H*.49;
+    sector=shot;
   }
   if(motion.view===view&&motion.sector===sector){
     const t=1-Math.exp(-dt*(view===3?15:view===2?21:15));
@@ -98,11 +99,35 @@ export function camera(track,state,W,H,boost,view=0,motion={},dt=1/60){
       return [W*.5+k*(rx+x*cos),horizon+k*(ct*yy-st*zz)];
     };
     const edgeDepth=ct*Math.abs(1.24*HALF_ROAD*sin);
-    return {depth,nearDepth:depth-edgeDepth,size,dir,at,depthAt:lane=>depth-ct*lane*HALF_ROAD*sin,center:at(0),focal};
+    return {depth,nearDepth:depth-edgeDepth,size,dir,at,depthAt:(lane,h=0)=>depth-ct*lane*HALF_ROAD*sin-st*h,center:at(0),focal};
   }
-  return {project,heading,horizon,slope,focal,u};
+  return {project,heading,horizon,slope,focal,u,ct,st};
 }
 
+export function televisionPose(cam,track,distance,lane,jump,width){
+  const u=distance/SEGMENT,road=sample(track,u);
+  const pt=cam.project(road),[x,y]=pt.at(lane,jump);
+  const grade=(sample(track,u+1).y-sample(track,u-1).y)/(2*METRES);
+  return {x,y,depth:pt.depthAt(lane,jump),dir:pt.dir,
+    tvPose:{x:(x-width*.5)/pt.focal,y:(y-cam.horizon)/pt.focal,ct:cam.ct,st:cam.st,
+      grade,roadSin:Math.sin(pt.dir),roadCos:Math.cos(pt.dir)}};
+}
+function airPitch(air){
+  const u=air/1.13;
+  return air?.13*Math.sin(Math.PI*u)*(2*u-1):0;
+}
+export function televisionLineup(cam,track,state,others,width,height){
+  // A rival is often still in frame well after dropping behind on the
+  // leaderboard. Cull against the TV camera, not the narrow live chase window.
+  return [state,...others].filter(c=>c.distance>state.distance-6200&&c.distance<state.distance+19500)
+    .map(car=>({car,pose:televisionPose(cam,track,car.distance,car.x,car.oncoming?0:car.jump||0,width)}))
+    .filter(({pose})=>{
+      const size=cam.focal/pose.depth;
+      return pose.depth>=3&&pose.x>=-size*2.7&&pose.x<=width+size*2.7&&
+        pose.y>=-size*2.7&&pose.y<=height+size*2.7;
+    })
+    .sort((a,b)=>b.pose.depth-a.pose.depth);
+}
 export class Renderer {
   constructor(canvas,panorama){
     this.canvas=canvas;
@@ -260,8 +285,8 @@ export class Renderer {
   }
   scenery(lines,settings,cam,clock,track,others,state,visibility){
     const g=this.ctx,W=this.w,H=this.h,stage=STAGES[settings.stage].art??settings.stage,art=this.art;
-    const overhead=settings.view===1;
-    const actors=others.filter(o=>o.distance>state.distance-(overhead?4250:850)&&o.distance<state.distance+19500);
+    const overhead=settings.view===1,tv=settings.view===3;
+    const actors=tv?[]:others.filter(o=>o.distance>state.distance-(overhead?4250:850)&&o.distance<state.distance+19500);
     if(overhead)actors.push(state);
     actors.sort((a,b)=>b.distance-a.distance);
     let playerDrawn=false;
@@ -420,6 +445,21 @@ export class Renderer {
       roll:state.turn*.035+state.slide*.066+state.jump*.024,pitch:state.air?(state.air-.57)*.22:-.075*state.settle,
       speed:state.speed,spin:state.distance*.022,headingImpact:contactView(state),brake:settings.brake,boosting:state.boosting,clock});
   }
+  televisionCars(cam,state,track,settings,others,clock){
+    const g=this.ctx,entries=televisionLineup(cam,track,state,others,this.w,this.h);
+    for(const {car,pose} of entries){
+      const size=cam.focal/pose.depth,pt=cam.project(sample(track,car.distance/SEGMENT));
+      const [x,y]=pt.at(car.x);
+      oval(g,x,y+size*.095,size*1.28,size*.32,'#141a2e82');
+    }
+    for(const {car,pose} of entries){
+      const player=car===state;
+      drawCar(g,{...pose,focal:cam.focal,car:player?settings.car:car.car,
+        angle:pose.dir+(car.oncoming?Math.PI:0),turn:car.turn||0,slide:car.slide||0,pitch:airPitch(car.air||0),
+        speed:car.speed,spin:car.distance*.022,headingImpact:contactView(car),clock,
+        brake:player&&settings.brake,boosting:player&&car.boosting,ghost:car.online,civilian:car.oncoming});
+    }
+  }
   dashboard(state,settings){
     const g=this.ctx,W=this.w,H=this.h,c=CARS[settings.car];
     const y=H*.79;
@@ -438,7 +478,7 @@ export class Renderer {
     const dt=clamp(clock-this.last,0,.1);this.last=clock;
     this.boost+=((state.boosting?1:0)-this.boost)*(1-Math.exp(-dt*5));
     const reduce=this.motionPreference?.matches;
-    const cam=camera(track,state,W,H,reduce?0:this.boost,settings.view,this.motion,dt);
+    const cam=camera(track,state,W,H,reduce?0:this.boost,settings.view,this.motion,dt,settings.replayShot);
     const jolt=reduce||settings.view===3?0:Math.min(W,H)*.005*(state.impactPulse||0);
     const start=Math.floor(cam.u)-(settings.view===3?54:settings.view===1?17:5);
     const lines=[];
@@ -457,11 +497,12 @@ export class Renderer {
     else this.sky(cam,scenery,settings.weather);
     this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility,settings.view);
     this.scenery(lines,settings,cam,clock,track,others,state,visibility);
+    if(settings.view===3)this.televisionCars(cam,state,track,settings,others,clock);
     if(settings.weather!==0){
       g.fillStyle=settings.weather===3?'#dcebf044':settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
     }
     if(settings.view===1)this.overheadRaceMarkers(cam,state,track,settings,others);
-    else if(settings.view!==2)this.player(cam,state,track,settings,clock);
+    else if(settings.view===0)this.player(cam,state,track,settings,clock);
     g.restore();
     if(settings.view===2)this.dashboard(state,settings);
     if(settings.weather===1){
@@ -482,7 +523,7 @@ export class Renderer {
       }
       g.fill();
     }
-    if(!reduce&&(this.boost>.035||state.drafting)){
+    if(settings.view!==3&&!reduce&&(this.boost>.035||state.drafting)){
       g.save();g.translate(W*.5,H*.43);g.lineCap='round';
       g.globalAlpha=Math.max(this.boost,.15);
       for(let i=0;i<44;i++){
