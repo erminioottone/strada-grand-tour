@@ -1,220 +1,99 @@
-# Strada — deploy to your GitHub and Cloudflare accounts
+# Strada Grand Tour
 
-This standalone copy includes the full game, original artwork, touch controls, computer opponents and a two-player invitation API. It uses one Cloudflare Worker and a Cloudflare D1 database. It has no ChatGPT runtime dependency or login requirement. It is prepared for deployment; no resources have been created in your own GitHub or Cloudflare account.
+Strada is a browser racing game with six original car characters. Each driver has a different top speed, grip and recharge rate. Nico is a balanced first choice. Mina and Oliva help with tight corners. Bruno loses less speed on the verge. Viola leads on top speed, and Enzo recharges quickly in a drift.
 
-GitHub stores the code. Cloudflare runs the game. A GitHub repository can stay private while the game URL is accessible to players.
+The project lives in `strada-grand-tour-cloudflare/strada-grand-tour`. Run the following commands there. Node.js 22.13 or later is required.
 
-## 1. Prepare your computer
+## Play
 
-Use a computer for the initial setup. Install Node.js 22.13 or later (Node 24 is suitable) and Git from their official sites:
-
-- https://nodejs.org/en/download
-- https://git-scm.com/downloads
-
-You need a GitHub account and a Cloudflare account. Extract this ZIP. Open a terminal in the `strada-grand-tour` folder, which contains `package.json`, `wrangler.json`, `web/`, `worker/` and `drizzle/`. On Windows, Command Prompt is an easy choice; on macOS use Terminal. Reopen your terminal after installing Node and Git.
-
-Check the installations and install project dependencies:
-
-```sh
-node --version
-git --version
-npm ci
-```
-
-The source ZIP contains no `node_modules/`, credentials, local databases, original Site identity, or Git history.
-
-## 2. Create the multiplayer database
-
-Log in to your Cloudflare account using Wrangler:
-
-```sh
-npx wrangler login
-```
-
-Your browser opens the Cloudflare authorisation page. Approve it in your own browser. Then run:
-
-```sh
-npx wrangler d1 create strada-races
-```
-
-Copy the returned database ID. If Wrangler offers to edit your configuration automatically, select No for this guide: the file already has the required DB binding.
-
-Open `wrangler.json` in your editor and replace only the all-zero placeholder `database_id` with your new database ID. Keep the binding exactly `DB` and `migrations_dir` exactly `drizzle`:
-
-```json
-{
-  "name": "strada-grand-tour",
-  "main": "worker/index.js",
-  "compatibility_date": "2026-05-01",
-  "workers_dev": true,
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "strada-races",
-      "database_id": "PASTE_YOUR_NEW_DATABASE_ID_HERE",
-      "migrations_dir": "drizzle"
-    }
-  ]
-}
-```
-
-The database ID is a resource identifier, not a login password. The default zero ID must be replaced before remote operations. If `strada-races` already exists in your account and belongs to this game, find its ID with `npx wrangler d1 list` instead of creating a second database.
-
-Create the database tables by applying the included migration:
-
-```sh
-npx wrangler d1 migrations apply strada-races --remote
-```
-
-Approve the migration prompt. This must target the new database you just created. The existing SQL files are included; you do not need to generate another migration for initial deployment.
-
-## 3. Check and deploy the game
-
-The following command publishes the game at a publicly reachable Cloudflare URL. It does not carry over the ChatGPT sign-in gate from the original private Site. If family-only sign-in is desired, add Cloudflare Access before sharing the URL; see the privacy section below.
-
-Run:
-
-```sh
-npm run build
-npm test
-npm run validate
-npx wrangler deploy
-```
-
-Wrangler will display your actual deployed URL. It will normally resemble `https://strada-grand-tour.YOUR_SUBDOMAIN.workers.dev`, but copy the actual URL returned by your deployment. If Cloudflare asks you to set up a workers.dev subdomain, follow that prompt. No custom domain is required.
-
-Open the URL on your computer and phone. Use a landscape phone/tablet and start with Explorer + Sunshine.
-
-Before regular play, check:
-
-- Car, stage, weather and difficulty choices change correctly.
-- Time trial starts, pauses, resumes and shows a result.
-- Steering and a pedal can be held at the same time on the tablet.
-- Two separate devices can create/join a Friends room and start together.
-
-Physical-tablet multi-touch and real network latency still need testing on your devices. The exported build and room API have been checked locally; this package has not been deployed to your own account by the assistant.
-
-## 4. Store the source on GitHub
-
-In GitHub, create a new repository named `strada-grand-tour`. Choose Private if you want the source code private. Leave the repository empty: do not select an initial README, licence or .gitignore, since the project already includes its files.
-
-In the extracted project folder, run these commands. Replace `YOUR_GITHUB_USERNAME` with your actual username (or GitHub organisation name):
-
-```sh
-git init
-git add .
-git commit -m "Add Strada racing game"
-git branch -M main
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/strada-grand-tour.git
-git push -u origin main
-```
-
-Complete GitHub authentication if requested. Never use a Cloudflare API token as a GitHub password.
-
-If Git asks for your commit identity, run these commands with your preferred name and GitHub email, then repeat the commit and push:
-
-```sh
-git config user.name "Your Name"
-git config user.email "YOUR_GITHUB_EMAIL"
-```
-
-These settings apply to this repository. You can use the private noreply email shown in your GitHub email settings if preferred.
-
-## 5. Connect GitHub for automatic deployments
-
-The Worker already exists from step 3. In the Cloudflare dashboard:
-
-1. Open Workers & Pages and select `strada-grand-tour`.
-2. Open Settings, then Builds.
-3. Select Connect and choose GitHub.
-4. Authorise access to the `strada-grand-tour` repository and select it.
-5. Configure these values:
-
-| Setting | Value |
+| Mode | Goal |
 | --- | --- |
-| Production branch | `main` |
-| Root directory | repository root (leave empty, or `/` if required) |
-| Build command | `npm run build` |
-| Deploy command | `npx wrangler deploy` |
-| Node version, if configurable | 22.13+; Node 24 is suitable |
+| Rivals | Race five computer drivers on a stage of your choice. |
+| Time trial | Improve your best time for this driver, stage, difficulty and weather. |
+| Grand Tour | Carry one driver through Lake Garda, the Po Valley, the Tuscan hills and the mountain pass. The game saves after each stage. |
+| Friends | Race one invited friend on the hosted version. The host chooses the stage, weather and difficulty. |
 
-Cloudflare installs dependencies from the checked-in npm lockfile. Use Workers Builds; this package is a Worker application, rather than a static Pages output folder. There is no Pages build-output directory to select.
+A Grand Tour awards 12, 9, 7, 5, 3 and 1 point by finishing position. The most recent finish breaks ties. Resume the current tour from the main menu. Changing Quick Race settings leaves an existing tour intact.
 
-The Cloudflare Worker name must match `name` in `wrangler.json` (`strada-grand-tour`). Do not deploy a second Worker with a different name unless you also change the configuration intentionally. Disable non-production branch/preview builds initially unless you configure a separate test database; this guide sets up one production database.
+| Action | Keyboard | Touch |
+| --- | --- | --- |
+| Steer | Left and right arrows or A and D | Drag the wheel and release to straighten |
+| Accelerate | Up arrow or W | Gas |
+| Brake | Down arrow or S | Brake |
+| Drift | Shift while steering | Hold Drift while steering, or turn the wheel hard |
+| Boost | Space | Boost |
+| Pause or leave | Escape | Top right button |
 
-Cloudflare handles build authentication through its Git integration. No manually copied Cloudflare token needs to be committed to GitHub.
+Explorer has automatic acceleration and steering assistance. Touring uses manual acceleration with gentle steering help. Racer has manual steering. Rain reduces grip.
 
-Push a normal source update to confirm automatic deployment. For example, change a sentence in README.md, then run:
+Collect gold stars, drift and follow a rival closely to recharge. Blue pads provide a burst of speed. Hit yellow ramps at speed for a jump and a landing bonus. The speaker button turns on engine noise and sound effects.
 
-```sh
-git add .
-git commit -m "Verify automatic deployment"
-git push
-```
-
-Check the Worker’s build history and Deployments page. The latest commit should build and become the active deployment. Future game changes pushed to `main` will deploy in the same way.
-
-## Future changes
-
-Edit the frontend in `web/` or API logic in `worker/backend.js`. The build embeds the frontend files and backend into `worker/index.js` and copies the Worker to `dist/server/index.js`. The Worker serves the game files directly; no external asset host is needed.
-
-For ordinary game changes:
+## Build and test
 
 ```sh
 npm run build
 npm test
 npm run validate
-git add .
-git commit -m "Update Strada"
-git push
+npm run offline
 ```
 
-If you change the database schema in `db/schema.ts`, generate and inspect a new migration with `npm run db:generate`. Apply it deliberately with `npx wrangler d1 migrations apply strada-races --remote` before deploying code that needs it. Automatic deployments in this guide do not apply database migrations. Keep applied migrations unchanged; add new ones for future changes.
+These four commands use Node's built-in modules. The build regenerates the tracked `worker/index.js` and creates `dist/server/index.js`. Run it before testing and include the regenerated Worker with source changes. The tests compare the Worker responses with the source assets, exercise race mechanics and scores, and use an in-memory SQLite database for the room API.
 
-## Optional local preview
+Open `dist/Strada-Grand-Tour.html` directly for a standalone solo edition. It contains all graphics, controls and game logic. Local storage availability for a downloaded file varies by browser. Keep the same filename and location to help retain saved progress.
 
-After replacing the database ID in the configuration, initialise a separate local database:
+## Hosted development
+
+Install the locked dependencies to use Wrangler and Drizzle.
 
 ```sh
+npm ci
 npx wrangler d1 migrations apply strada-races --local
 npm run build
 npm run dev
 ```
 
-Open the local URL printed by Wrangler. Local and cloud databases are separate.
+The development script runs Wrangler locally. Use its printed address in two browser profiles to test Friends. Select **Race setup → Friends**, choose a driver on each device, create a room and enter its code on the other device. Only the host starts a race. Both clients use the same server start time.
 
-## Access and privacy
+Before a release, try wheel and pedal input together on a physical tablet, pause and restart a solo race, finish a Grand Tour, and race through a real network with two devices.
 
-The direct deployment has a publicly reachable game URL by default and does not request player names or have public matchmaking or chat. An invitation code is needed to join a two-driver race, but it does not restrict access to the game itself. A private GitHub repository protects the source, not the game URL.
+## Cloudflare deployment
 
-To require sign-in for approved family members, configure Cloudflare Access for the Worker's workers.dev hostname and review the allowed identities before sharing. Official instructions: https://developers.cloudflare.com/workers/configuration/cloudflare-access/
+The repository includes an existing Worker configuration. Keep its D1 binding and ID when updating that installation. This version needs no new migration. For a separate new installation in another account, sign in with Wrangler, create a D1 database using the command below and replace the database ID in the new installation's configuration.
 
-The friend-race service uses HTTPS position snapshots roughly every 350 ms. It is lightweight synchronisation for trusted friends, not a server-authoritative WebSocket game or a public competitive platform. Game rooms expire after 30 minutes and are deleted during the next room creation. Settings and best times stay on the device; infrastructure request logging is controlled by Cloudflare. This copy retains the original game’s features and modest-scale room design; it is not a separately hardened public service.
+```sh
+npx wrangler login
+npx wrangler d1 create strada-races
+```
 
-## Troubleshooting
+Only for an initial setup or an unapplied migration, check that the database belongs to the intended account before applying the remote migrations.
 
-| Problem | Check |
+```sh
+npx wrangler d1 migrations apply strada-races --remote
+```
+
+To publish a tested version to the configured Worker, use `npm run deploy`. For automatic deployments, connect the GitHub repository under the existing Worker's build settings.
+
+| Setting | Value |
 | --- | --- |
-| `npm` or `git` is not recognised | Install Node/Git, reopen the terminal, and check their versions. |
-| PowerShell blocks `npm.ps1` | Use Command Prompt (`cmd`) for the commands. |
-| Migration cannot find the database | Check login/account and the exact `database_name`/`database_id` in `wrangler.json`. |
-| Friends mode reports a busy/unavailable starting line | Verify binding `DB`, the database ID and that the remote migration succeeded; inspect Worker logs. |
-| Build reports a Worker name mismatch | Keep the dashboard name and Wrangler `name` both `strada-grand-tour`. |
-| Game updates do not appear | Check Cloudflare build logs and active commit, then refresh the browser. |
-| GitHub repository not found during connection | Grant the Cloudflare GitHub app access to that exact private repository. |
+| Production branch | `main` |
+| Root directory | `strada-grand-tour-cloudflare/strada-grand-tour` |
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Node | 22.13 or later |
 
-Cloudflare account usage and billing depend on your plan. Check Workers and D1 usage in your dashboard; no price or unlimited allowance is assumed by this package.
+The generated Worker embeds the web files and serves them directly. Keep previews on a separate D1 database if they are enabled. Migration history stays in `drizzle/`. Generate new migrations from `db/schema.ts` with `npm run db:generate` and review them before applying them to a live database.
 
-## Reference documentation
+## Privacy and troubleshooting
 
-Verified against official documentation on 6 November 2026:
+- All cars and stages are unlocked. There are no ads, purchases, public chat or user profiles.
+- Settings, times and championship progress use local storage. Previous editions' times remain in their original keys. The new physics use a separate record table. **How to play → For grown-ups** includes a clear-times action.
+- Invitation codes restrict entry to a room. A public Worker URL still lets anyone open the game. Use [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) to restrict the entire site to a family or group.
+- Friend races exchange snapshots about every 350 ms. The server records finish times. This lightweight non-contact mode is meant for trusted friends. Rooms expire after 30 minutes and are removed on the next room creation.
+- If the game loads without multiplayer, check for the `DB` binding and applied migration. A missing database leaves the solo modes available.
+- If recent edits are missing, check the project root and rebuild the embedded Worker. The production branch must contain the updated files.
 
-- Cloudflare Workers Builds: https://developers.cloudflare.com/workers/ci-cd/builds/
-- Build configuration: https://developers.cloudflare.com/workers/ci-cd/builds/configuration/
-- D1 setup: https://developers.cloudflare.com/d1/get-started/
-- D1 migrations: https://developers.cloudflare.com/d1/reference/migrations/
-- GitHub import: https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github
+## Source and credits
 
-## About the game
+The original cast, stage art and visual direction are described in [Artwork](ARTWORK.md). The race draws track geometry and projected vehicle panels in Canvas. Sound effects use Web Audio. Barlow Condensed is included as a subset under the [SIL Open Font License](web/media/OFL.txt).
 
-Strada is an independent tribute to historic Italian road races, with original SVG/Canvas illustrations and simplified arcade handling. The Ferrari 250 GTO (1962) is a bonus-era car; the other drawings are inspired by Ferrari 166 MM, Mercedes 300 SLR, Alfa Romeo 6C 1750 and Porsche 356. Strada is not affiliated with the event organiser or manufacturers. All five cars and four stages are unlocked. There are no advertising, chat, payment or analytics integrations.
+[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) · [D1 setup](https://developers.cloudflare.com/d1/get-started/) · [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/)

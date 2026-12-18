@@ -1,0 +1,3 @@
+worker/index.js linguist-generated=true
+web/media/*.webp binary
+web/media/*.woff binary
