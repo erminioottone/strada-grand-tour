@@ -116,6 +116,18 @@ function airPitch(air){
   const u=air/1.13;
   return air?.13*Math.sin(Math.PI*u)*(2*u-1):0;
 }
+export function televisionLineup(cam,track,state,others,width,height){
+  // A rival is often still in frame well after dropping behind on the
+  // leaderboard. Cull against the TV camera, not the narrow live chase window.
+  return [state,...others].filter(c=>c.distance>state.distance-6200&&c.distance<state.distance+19500)
+    .map(car=>({car,pose:televisionPose(cam,track,car.distance,car.x,car.oncoming?0:car.jump||0,width)}))
+    .filter(({pose})=>{
+      const size=cam.focal/pose.depth;
+      return pose.depth>=3&&pose.x>=-size*2.7&&pose.x<=width+size*2.7&&
+        pose.y>=-size*2.7&&pose.y<=height+size*2.7;
+    })
+    .sort((a,b)=>b.pose.depth-a.pose.depth);
+}
 export class Renderer {
   constructor(canvas,panorama){
     this.canvas=canvas;
@@ -274,8 +286,8 @@ export class Renderer {
   scenery(lines,settings,cam,clock,track,others,state,visibility){
     const g=this.ctx,W=this.w,H=this.h,stage=STAGES[settings.stage].art??settings.stage,art=this.art;
     const overhead=settings.view===1,tv=settings.view===3;
-    const actors=others.filter(o=>o.distance>state.distance-(overhead?4250:850)&&o.distance<state.distance+19500);
-    if(overhead||tv)actors.push(state);
+    const actors=tv?[]:others.filter(o=>o.distance>state.distance-(overhead?4250:850)&&o.distance<state.distance+19500);
+    if(overhead)actors.push(state);
     actors.sort((a,b)=>b.distance-a.distance);
     let playerDrawn=false;
     const focus=settings.view===3?cam.project(sample(track,cam.u)):null;
@@ -362,19 +374,6 @@ export class Renderer {
         const jumpT=clamp((distance%460-125)/31,0,1);
         const ramp=track[Math.floor(distance/460)*460+125]?.item;
         const air=other.oncoming?0:other.jump??(ramp&&Math.abs(other.x-ramp.x)<.355?4*jumpT*(1-jumpT)*2.65:0);
-        if(tv){
-          const pose=televisionPose(cam,track,other.distance,other.x,air,W);
-          if(pose.depth<3)continue;
-          const size=pt.focal/pose.depth;
-          if(pose.x< -size*2.7||pose.x>W+size*2.7)continue;
-          const [sx,sy]=pt.at(other.x);
-          oval(g,sx,sy+size*.09,size*1.24,size*.31,'#151c2d77');
-          drawCar(g,{...pose,focal:pt.focal,car:other.car,angle:pose.dir+(other.oncoming?Math.PI:0),
-            turn:other.turn||0,slide:other.slide||0,pitch:airPitch(other.air||0),
-            speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,
-            ghost:other.online,civilian:other.oncoming});
-          continue;
-        }
         const [x,y]=pt.at(other.x,air), size=pt.focal/depth;
         const cockpitTraffic=other.oncoming&&settings.view===2;
         if(x< -size*2||x>W+size*2||(cockpitTraffic&&(y< -size*2.7||y>H+size*2.7)))continue;
@@ -392,7 +391,7 @@ export class Renderer {
       if(Number.isFinite(limit))g.restore();
     }
     g.globalAlpha=1;
-    if((overhead||tv)&&!playerDrawn)this.player(cam,state,track,settings,clock);
+    if(overhead&&!playerDrawn)this.player(cam,state,track,settings,clock);
   }
   overheadRaceMarkers(cam,state,track,settings,others){
     const g=this.ctx,W=this.w,H=this.h;
@@ -423,16 +422,6 @@ export class Renderer {
     const pt=cam.project(sample(track,cam.u));
     const [x,base]=pt.at(state.x);
     const f=pt.size;
-    if(settings.view===3){
-      const pose=televisionPose(cam,track,state.distance,state.x,state.jump,this.w);
-      if(pose.depth<3)return;
-      const size=pt.focal/pose.depth;
-      oval(g,x,base+size*.10,size*1.32,size*.33,'#141a2e82');
-      drawCar(g,{...pose,focal:pt.focal,car,turn:state.turn,slide:state.slide,angle:pose.dir,
-        pitch:airPitch(state.air),speed:state.speed,spin:state.distance*.022,headingImpact:contactView(state),
-        brake:settings.brake,boosting:state.boosting,clock});
-      return;
-    }
     const rough=Math.abs(state.x)>1;
     const motion=state.speed/6800;
     const smoke=state.drifting||state.skid>0||rough||settings.weather===1;
@@ -455,6 +444,21 @@ export class Renderer {
     drawCar(g,{x,y,depth:pt.depth,focal:pt.focal,car,turn:state.turn,slide:state.slide,angle:pt.dir,
       roll:state.turn*.035+state.slide*.066+state.jump*.024,pitch:state.air?(state.air-.57)*.22:-.075*state.settle,
       speed:state.speed,spin:state.distance*.022,headingImpact:contactView(state),brake:settings.brake,boosting:state.boosting,clock});
+  }
+  televisionCars(cam,state,track,settings,others,clock){
+    const g=this.ctx,entries=televisionLineup(cam,track,state,others,this.w,this.h);
+    for(const {car,pose} of entries){
+      const size=cam.focal/pose.depth,pt=cam.project(sample(track,car.distance/SEGMENT));
+      const [x,y]=pt.at(car.x);
+      oval(g,x,y+size*.095,size*1.28,size*.32,'#141a2e82');
+    }
+    for(const {car,pose} of entries){
+      const player=car===state;
+      drawCar(g,{...pose,focal:cam.focal,car:player?settings.car:car.car,
+        angle:pose.dir+(car.oncoming?Math.PI:0),turn:car.turn||0,slide:car.slide||0,pitch:airPitch(car.air||0),
+        speed:car.speed,spin:car.distance*.022,headingImpact:contactView(car),clock,
+        brake:player&&settings.brake,boosting:player&&car.boosting,ghost:car.online,civilian:car.oncoming});
+    }
   }
   dashboard(state,settings){
     const g=this.ctx,W=this.w,H=this.h,c=CARS[settings.car];
@@ -493,6 +497,7 @@ export class Renderer {
     else this.sky(cam,scenery,settings.weather);
     this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility,settings.view);
     this.scenery(lines,settings,cam,clock,track,others,state,visibility);
+    if(settings.view===3)this.televisionCars(cam,state,track,settings,others,clock);
     if(settings.weather!==0){
       g.fillStyle=settings.weather===3?'#dcebf044':settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
     }

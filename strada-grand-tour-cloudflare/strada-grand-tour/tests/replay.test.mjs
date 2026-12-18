@@ -98,3 +98,17 @@ test('smooth replay motion never overshoots a planted axle or rewinds a speeding
     previous=f.distance;
   }
 });
+
+test('TV keeps rivals in the rear of a passing shot and paints the nearer car last',async()=>{
+  const [{camera,televisionLineup},{buildTrack,SEGMENT,startDriver}]=await Promise.all([
+    import('../web/render.js'),import('../web/data.js')
+  ]);
+  const track=buildTrack(4),state={...startDriver(-.2),distance:396*SEGMENT,speed:5600};
+  const W=1280,H=720;
+  const cam=camera(track,state,W,H,0,3,{},1/60,'pass');
+  const passed={...startDriver(.34),car:4,distance:state.distance-1200,speed:5100};
+  const side={...startDriver(.22),car:5,distance:state.distance+120,speed:5500};
+  const lineup=televisionLineup(cam,track,state,[passed,side],W,H);
+  assert.ok(lineup.some(({car})=>car===passed));
+  assert.ok(lineup.findIndex(({car})=>car===side)>lineup.findIndex(({car})=>car===state));
+});
