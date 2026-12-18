@@ -292,9 +292,15 @@ function friends(){
   };
   $('joinCode').onkeydown=e=>{if(e.key==='Enter')$('joinRoom').click();};
 }
+function roomClosedText(current){
+  if(current.closeReason==='expired')return 'This room expired. Create or join a new room.';
+  if(current.closeReason==='missing')return 'This room is no longer available. Create or join a new room.';
+  if(current.closeReason==='session')return 'Your room session ended. Create or join a new room.';
+  return 'Your friend left the room.';
+}
 function roomChanged(current){
   if(current!==room)return;
-  if(current.closed&&!race){leave();toast('Your friend left the room.');return;}
+  if(current.closed&&!race){leave();toast(roomClosedText(current));return;}
   if(current.start&&!race){
     startRace({...current.settings,car:config.car,mode:2});
     return;
@@ -310,7 +316,8 @@ function roomChanged(current){
     if(mine?.finished&&other?.finished){
       const delta=mine.elapsed-other.elapsed;
       message=Math.abs(delta)<.15?'Photo finish!':(delta<0?'You won by ':'Your friend won by ')+Math.abs(delta).toFixed(1)+' seconds.';
-    }else if(current.closed||current.offline)message='Connection ended. Your local time is shown.';
+    }else if(current.closed)message=roomClosedText(current)+' Your local time is shown.';
+    else if(current.offline)message='Reconnecting… Your local time is shown.';
     $('onlineResult').textContent=message;
   }
 }
@@ -424,6 +431,21 @@ function advance(dt,inp,remote){
 function frame(now){
   const r=race;
   if(!r||r.finished)return;
+  try{
+    runFrame(now,r);
+  }catch(error){
+    console.error('Race interrupted',error);
+    r.paused=true;keys.reset();audio.stop();
+    cancelAnimationFrame(frameId);
+    const heading=room?'Friend race interrupted':'Race interrupted';
+    const buttons=room?primary('recoverMenu','Main menu'):
+      actions(primary('recoverRestart','Restart race'),secondary('recoverMenu','Main menu'));
+    show(heading,'Game recovery','<p>Something went wrong while running this race. Your saved results are unchanged.</p>'+buttons,returnHome);
+    $('recoverMenu').onclick=returnHome;
+    if($('recoverRestart'))$('recoverRestart').onclick=()=>{renderer=null;startRace(r.opts);};
+  }
+}
+function runFrame(now,r){
   const dt=Math.max(0,Math.min(.15,(now-r.last)/1000));
   r.last=now;
   if(r.paused){frameId=requestAnimationFrame(frame);return;}
@@ -454,7 +476,7 @@ function frame(now){
   const recoveryHint=recovery==='steer'
     ?(touch()?('Turn the wheel '+side+' to rejoin'):side==='LEFT'?'Steer left (A / ←) to rejoin':side==='RIGHT'?'Steer right (D / →) to rejoin':'Steer (A / D or ← / →) to rejoin')
     :recovery==='auto'?'Waiting for a clear lane…':recovery==='settling'?'Recovering from impact…':'';
-  const message=room?.closed?'Your friend left. Finish this run!':room?.offline?'Connection lost. Reconnecting…':
+  const message=room?.closed?(room.closeReason==='left'?'Your friend left. Finish this run!':'Online room ended. Finish this run locally!'):room?.offline?'Connection lost. Reconnecting…':
     waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Explorer · Auto gas on':touch()?'Hold GAS to go':'Hold W / ↑ to accelerate'):
     recoveryHint||(r.clock<r.noticeUntil?r.notice:'');
   const display={touch:touch(),notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',

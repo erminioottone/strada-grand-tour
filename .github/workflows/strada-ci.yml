@@ -1,0 +1,38 @@
+name: Strada checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: strada-grand-tour-cloudflare/strada-grand-tour
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: strada-grand-tour-cloudflare/strada-grand-tour/package-lock.json
+      - run: npm ci
+      - name: Build and verify Worker
+        run: |
+          npm run build
+          git diff --exit-code -- worker/index.js
+          npm run validate
+      - run: npm test
+      - run: npm run offline
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - name: Report playable build ID
+        run: |
+          node --input-type=module -e 'import {getBuildId} from "./scripts/build-id.mjs"; console.log("Strada build: " + getBuildId())' >> "$GITHUB_STEP_SUMMARY"

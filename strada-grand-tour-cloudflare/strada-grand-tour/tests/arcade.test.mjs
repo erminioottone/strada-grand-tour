@@ -1,3 +1,4 @@
+import {stampBuild} from '../scripts/build-id.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -105,13 +106,14 @@ test('Menu actions have separate hit areas on phone, tablet and desktop',()=>{
   }
 });
 
-test('Worker serves exactly the source bytes, including art and font',async()=>{
+test('Worker serves source assets and stamps the same deterministic build label',async()=>{
   for(const file of readdirSync('web',{recursive:true})){
     if(!file.includes('.'))continue;
     const url='https://strada.test/'+file;
     const response=await worker.fetch(new Request(url),{});
     assert.equal(response.status,200,file);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync('web/'+file),file);
+    const expected=file==='index.html'?Buffer.from(stampBuild(readFileSync('web/index.html','utf8'))):readFileSync('web/'+file);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),expected,file);
     if(file.endsWith('webp'))assert.equal(response.headers.get('Content-Type'),'image/webp');
     const head=await worker.fetch(new Request(url,{method:'HEAD'}),{});
     assert.equal(await head.text(),'');
