@@ -103,3 +103,54 @@ test('an expired Friends lobby returns to the menu with a useful message',async 
   await expect(page.getByRole('dialog')).not.toBeVisible();
   expect(polls).toBe(2);
 });
+
+test('all four cameras stay playable in wet mountain racing with reduced motion',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await instrumentRace(page);
+  await startRivalsInRain(page);
+  await page.keyboard.down('w');
+  try{
+    await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.distance)).toBeGreaterThan(500);
+    for(const view of ['overhead','cockpit','tv','chase']){
+      await page.keyboard.press('c');
+      await expect(page.locator('#race')).toHaveAttribute('data-camera',view);
+      const distance=await page.evaluate(()=>window.stradaTest.state.distance);
+      await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.distance)).toBeGreaterThan(distance+400);
+      await expect(page.getByRole('dialog')).not.toBeVisible();
+    }
+  }finally{await page.keyboard.up('w');}
+  expect(errors).toEqual([]);
+});
+
+test('phone accelerates, steers and brakes without losing held touch inputs',async ({browser})=>{
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  try{
+    const page=await context.newPage();
+    await instrumentRace(page);
+    await page.goto('http://127.0.0.1:4173/');
+    await page.locator('#setupBtn').tap();
+    await page.locator('#modeOptions').getByRole('button',{name:'Time trial'}).tap();
+    await page.locator('#difficultyOptions').getByRole('button',{name:'Touring'}).tap();
+    await page.locator('#driveSetup').tap();
+    const cdp=await context.newCDPSession(page);
+    const point=async(selector,id)=>{
+      const b=await page.locator(selector).boundingBox();
+      return {id,x:Math.round(b.x+b.width/2),y:Math.round(b.y+b.height/2)};
+    };
+    const touch=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+    const gas=await point('#gas',1),wheel=await point('#steering',2),brake=await point('#brake',3);
+    await touch('touchStart',[gas]);
+    await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.speed)).toBeGreaterThan(1600);
+    await touch('touchStart',[gas,wheel]);
+    await touch('touchMove',[gas,{...wheel,x:wheel.x+38}]);
+    await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.x)).toBeGreaterThan(.14);
+    await touch('touchEnd',[gas]);
+    await touch('touchStart',[gas,brake]);
+    const speed=await page.evaluate(()=>window.stradaTest.state.speed);
+    await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.speed)).toBeLessThan(speed-350);
+    await touch('touchEnd',[]);
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+  }finally{await context.close();}
+});

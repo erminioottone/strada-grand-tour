@@ -1,4 +1,4 @@
-import {CARS,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime,resolveContacts} from './data.js';
+import {CARS,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime,resolveContacts,cornerNote} from './data.js';
 import {Renderer} from './render.js';
 import {drawMenu} from './menu.js';
 import {drawHUD,place} from './hud.js';
@@ -191,6 +191,8 @@ function help(){
       <div><b>Drift and draft</b>Turn while holding Shift or Drift. On touch, hold Drift with a spare finger while turning. Follow close behind a rival for a slipstream.</div>
       <div><b>Boost</b>Hold Space or Boost. Drifting, slipstreaming and gold stars refill your turbo. Blue pads give free speed.</div>
       <div><b>Camera</b>Press C or tap the camera button to cycle Chase, Overhead, Cockpit and TV. Portrait and landscape both work.</div>
+      <div><b>Gamepad</b>Use the left stick or D-pad to steer, right trigger for gas, left trigger to brake, A (Cross) to boost and X (Square) to drift.</div>
+      <div><b>Read the road</b>Look for the turn arrows below the progress bar. When they say Brake, slow before the bend, especially in the rain.</div>
       <div><b>After a big crash</b>Explorer returns your car to a clear lane automatically. In Touring and Racer, steer toward the road, then accelerate. The race clock keeps running.</div>
       <div><b>Take flight</b>Hit the gold ramps at speed. A clean landing gives you an extra burst of turbo.</div>
       <div><b>Win the tour</b>Score points across four stages. Each round is saved on this device. Press Escape or Ⅱ to pause a solo race.</div>
@@ -325,6 +327,7 @@ function roomChanged(current){
 function layout(){
   if(!race){home();return;}
   renderer.resize();
+  race.pauseBottom=$('pauseBtn').getBoundingClientRect().bottom;
   $('touch').hidden=!touch();
   $('race').classList.toggle('touch-race',touch());
 }
@@ -334,12 +337,12 @@ function startRace(opts){
   hide();keys.reset();cancelAnimationFrame(frameId);
   $('garage').hidden=true;$('race').hidden=false;
   $('gameCanvas').focus({preventScroll:true});
-  $('pauseBtn').innerHTML=room?'<span class="pause-icon" aria-hidden="true">×</span> Leave':'<span class="pause-icon" aria-hidden="true">Ⅱ</span> Pause';
+  $('pauseBtn').innerHTML=room?'<span class="pause-icon" aria-hidden="true">×</span> Leave':'<span class="pause-icon pause-bars" aria-hidden="true"></span> Pause';
   $('pauseBtn').setAttribute('aria-label',room?'Leave friend race':'Pause race');
   const rivals=opts.mode===1||opts.mode===3;
   const ai=rivals?createRivals(opts.car):[];
   if(!renderer)renderer=new Renderer($('gameCanvas'),art.panorama);
-  renderer.boost=0;renderer.last=0;
+  renderer.resetMotion();
   const t=performance.now();
   race={opts,ai,track:buildTrack(opts.stage),state:startDriver(room?(room.slot===1?-.46:.46):rivals?-.46:0),
     count:3,clock:0,last:t,paused:false,finished:false,prevCount:0,position:ai.length||1,
@@ -399,9 +402,9 @@ function advance(dt,inp,remote){
   const s=r.state=stepPhysics(before,inp,r.opts,dt,r.track,room?remote:r.ai);
   if(r.ai.length){
     updateRivals(r.ai,s,r.opts,dt,r.track);
-    const impact=resolveContacts(s,r.ai,r.contacts,r.track.length*SEGMENT);
+    const impact=resolveContacts(s,r.ai,r.contacts,r.track.length*SEGMENT,r.opts.weather);
     if(impact&&!s.event){
-      r.effect=impact===2?'SPIN OUT':'CONTACT';
+      r.effect=impact===2?(s.spinLeft>0?'SPIN OUT':'HARD HIT'):'CONTACT';
       r.effectUntil=r.clock+.6;
       audio.chime(impact===2?98:140,.14);
     }
@@ -474,12 +477,13 @@ function runFrame(now,r){
   const recovery=r.state.crash;
   const side=Math.abs(r.state.x)>.82?(r.state.x>0?'LEFT':'RIGHT'):'';
   const recoveryHint=recovery==='steer'
-    ?(touch()?('Turn the wheel '+side+' to rejoin'):side==='LEFT'?'Steer left (A / ←) to rejoin':side==='RIGHT'?'Steer right (D / →) to rejoin':'Steer (A / D or ← / →) to rejoin')
+    ?(touch()?(side?'Turn the wheel '+side.toLowerCase()+' to rejoin':'Turn the wheel to rejoin'):side==='LEFT'?'Steer left (A / ←) to rejoin':side==='RIGHT'?'Steer right (D / →) to rejoin':'Steer (A / D or ← / →) to rejoin')
     :recovery==='auto'?'Waiting for a clear lane…':recovery==='settling'?'Recovering from impact…':'';
   const message=room?.closed?(room.closeReason==='left'?'Your friend left. Finish this run!':'Online room ended. Finish this run locally!'):room?.offline?'Connection lost. Reconnecting…':
     waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Explorer · Auto gas on':touch()?'Hold GAS to go':'Hold W / ↑ to accelerate'):
     recoveryHint||(r.clock<r.noticeUntil?r.notice:'');
-  const display={touch:touch(),notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',
+  const display={touch:touch(),pauseBottom:r.pauseBottom,notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',
+    bend:!waiting&&!recovery&&r.count<-.65?cornerNote(r.track,r.state.distance,r.state.speed,r.opts.weather):null,
     countdown:waiting?String(tick):r.count>-.65?'VIA!':''};
   const others=room?remote:r.ai;
   renderer.render(r.state,{...r.opts,view,brake:inp.brake},r.track,others,r.clock);

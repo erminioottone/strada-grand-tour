@@ -70,6 +70,18 @@ The development script runs Wrangler locally. Use its printed address in two bro
 
 Before a release, try wheel and pedal input together on a physical tablet, pause and restart a solo race, finish a Grand Tour, and race through a real network with two devices.
 
+## Driving the bends
+
+- Watch the turn arrow beneath the progress bar. When it shows **BRAKE**,
+  slow before turning, especially on wet roads.
+- A light brush moves the cars apart; a forceful sideswipe or offset hit can
+  send them into a slide. Explorer still rejoins automatically, while Touring
+  and Racer ask you to steer back in.
+- Standard gamepads: left stick or D-pad to steer, right trigger for gas,
+  left trigger to brake, A/Cross to boost and X/Square to drift.
+  Keyboard and multitouch controls still work. The operating system's
+  reduced-motion preference disables camera shake, tilt and speed lines.
+
 ## Cloudflare deployment
 
 The repository includes an existing Worker configuration. Keep its D1 binding and ID when updating that installation. This version needs no new migration. For a separate new installation in another account, sign in with Wrangler, create a D1 database using the command below and replace the database ID in the new installation's configuration.

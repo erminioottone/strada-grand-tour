@@ -53,6 +53,22 @@ export function buildTrack(stage){
   }
   return track;
 }
+// Curves are previewed far enough ahead to react at racing speed, without
+// flashing a callout for every tiny change in the road.
+export function cornerNote(track,distance,speed,weather){
+  if(speed<1750)return null;
+  const start=Math.floor(distance/SEGMENT);
+  const look=Math.round(clamp(speed/SEGMENT*1.35,20,43));
+  let sum=0,count=0;
+  for(let n=start+look-5;n<=start+look+5&&n<track.length;n++){
+    if(n>=0){sum+=track[n].curve;count++;}
+  }
+  if(count<7)return null;
+  const bend=sum/count, strength=Math.abs(bend);
+  if(strength<.53)return null;
+  const brakeAt=6800*Math.sqrt((weather===1?.59:.77)/strength);
+  return {direction:bend>0?'RIGHT':'LEFT',tight:strength>.91,brake:speed>brakeAt};
+}
 export function startDriver(x=0){
   return {x,distance:0,speed:0,elapsed:0,maxSpeed:0,offroad:0,turn:0,slide:0,charge:50,
     air:0,jump:0,pad:0,lateral:0,settle:0,stars:0,jumps:0,driftTime:0,boosting:false,boostTime:0,drafting:false};
@@ -80,7 +96,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const drift=input.drift&&Math.abs(target)>.15&&s.speed>.38*max&&!s.air&&!offroad;
   const draft=others.some(o=>o.distance>s.distance+380&&o.distance<s.distance+3600&&Math.abs(o.x-s.x)<.26);
   const entering=Math.abs(target)>Math.abs(s.turn);
-  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?8:11)));
+  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?9.5:12)));
   s.settle*=Math.exp(-dt*11);
   s.drafting=draft&&s.speed>max*.5&&!offroad;
   s.drifting=!!drift;
@@ -101,17 +117,23 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   s.speed=clamp(s.speed+acceleration*max*dt,0,Math.max(limit,s.speed));
   const ratio=s.speed/max;
   const traction=c.grip*weather.grip*d.grip;
-  const steer=s.turn*ratio*(2.08-.66*Math.min(ratio,1.4));
+  // Make low-speed corrections useful, soften the first steering input at
+  // speed, and keep straight-line steering crisp even in the rain.
+  const steering=s.turn*(.76+.24*Math.abs(s.turn));
+  const steer=steering*Math.min(ratio,1.55)*(2.18-.77*Math.min(ratio,1.55));
   const outward=curve*ratio*ratio*.60/Math.sqrt(traction);
+  const load=clamp((Math.abs(outward)+Math.abs(steer)*.24)/(.76*traction),0,1.5);
+  const slip=clamp((load-.57)*.57,0,.49);
   const alignment=d.assist*s.x*(Math.abs(target)<.1?.8:.11)*Math.min(1,ratio*3);
-  const desired=(steer*(drift?1.22:1)*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
-  const recovery=s.air?1.5:offroad?4.5:drift?3.5:8.6*traction;
+  const grip=drift?1.19:1-slip*.38;
+  const desired=(steer*grip*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
+  const recovery=s.air?1.5:offroad?4.5:drift?3.7:(8.4+1.6*traction)*(1-.62*slip);
   s.lateral+=(desired-s.lateral)*(1-Math.exp(-dt*recovery));
   if(!s.speed&&!s.air)s.lateral=0;
   s.x=clamp(s.x+(s.lateral+s.bump)*dt,-1.16,1.16);
   if(Math.abs(s.x)>=1.16&&s.x*s.lateral>0)s.lateral=0;
-  const yaw=(drift?s.turn*.83:s.turn*.18-outward*.22)*Math.min(1,ratio);
-  s.slide+=(yaw-s.slide)*(1-Math.exp(-dt*(drift?5:7*traction)));
+  const yaw=(drift?s.turn*.66:s.turn*.18-outward*(.19+slip*.28))*Math.min(1,ratio);
+  s.slide+=(yaw-s.slide)*(1-Math.exp(-dt*(drift?4.8:7.8*(1-.49*slip))));
   s.distance=Math.min(track.length*SEGMENT,s.distance+s.speed*dt);
   s.elapsed+=dt;
   s.maxSpeed=Math.max(s.maxSpeed,s.speed);
@@ -183,6 +205,7 @@ export function updateRivals(ai,state,settings,dt,track){
   }
 }
 const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
+const mass=car=>[1,.89,1.03,1.24,.94,1.01][car.car]??1;
 const smoothContact=t=>t*t*(3-2*t);
 export function contactView(car){
   const u=clamp(1-(car.spinLeft||0)/1.08,0,1);
@@ -193,6 +216,7 @@ function tickContact(car,dt){
   car.skid=Math.max(0,(car.skid||0)-dt);
   car.spinLeft=Math.max(0,(car.spinLeft||0)-dt);
   car.bump=(car.bump||0)*Math.exp(-dt*4.9);
+  car.impactPulse=(car.impactPulse||0)*Math.exp(-dt*7.5);
   car.rejoinGrace=Math.max(0,(car.rejoinGrace||0)-dt);
 }
 function armRecovery(car){
@@ -208,7 +232,7 @@ function rejoinClear(car,x,others){
 }
 function resumeCrash(s){
   s.crash=null;s.crashWait=0;s.rejoinGrace=1.05;
-  s.turn=0;s.slide=0;s.lateral=0;s.bump=0;s.skid=0;s.impactYaw=0;s.spinLeft=0;
+  s.turn=0;s.slide=0;s.lateral=0;s.bump=0;s.skid=0;s.impactYaw=0;s.spinLeft=0;s.impactPulse=0;
   s.event='rejoin';
   return s;
 }
@@ -259,7 +283,7 @@ function recoverCrash(s,input,d,dt,track,others){
   }
   return s;
 }
-export function resolveContacts(player,rivals,contacts,finish){
+export function resolveContacts(player,rivals,contacts,finish,weather=0){
   const cars=[player,...rivals];
   let hit=0;
   for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){
@@ -278,32 +302,45 @@ export function resolveContacts(player,rivals,contacts,finish){
       if(a.crash||b.crash){
         // A recovering car still occupies space, but contact cannot restart recovery.
       }else if(side){
-        const impact=clamp(across*.65+closing/8500,.10,1.35);
+        const impact=clamp(across*.65+closing/8500,0,1.35);
         const dir=sideSign;
-        a.bump=clamp((a.bump||0)-dir*(.20+impact*.77),-1.6,1.6);
-        b.bump=clamp((b.bump||0)+dir*(.20+impact*.77),-1.6,1.6);
-        for(const [car,sign] of [[a,-dir],[b,dir]]){
-          const speed=car.speed;
-          car.speed=Math.max(0,speed*(1-(.035+impact*.117)));
-          car.impactYaw=sign*(.20+impact*.48);
-          car.skid=Math.max(car.skid||0,.20+impact*.42);
-          if(impact>.92&&speed>3800&&!car.spinLeft){
+        // A gentle rub separates the bodies but no longer acts like a crash.
+        // On heavier hits the lighter car moves farther; wet roads let the
+        // resulting slide build more easily.
+        const total=mass(a)+mass(b);
+        for(const [car,other,sign] of [[a,b,-dir],[b,a,dir]]){
+          const speed=car.speed,off=(other.distance-car.distance)/CONTACT_LENGTH;
+          const weight=2*mass(other)/total;
+          const force=impact*weight;
+          car.bump=clamp((car.bump||0)+sign*(.033+force*.80),-1.6,1.6);
+          if(impact<.065)continue;
+          car.speed=speed*(1-Math.min(.23,force*.135));
+          car.impactYaw=sign*(.08+force*.47)*(1+Math.abs(off)*.20);
+          car.impactPulse=Math.max(car.impactPulse||0,clamp(force*.8,0,1));
+          car.skid=Math.max(car.skid||0,force>.24?.15+force*.39:0);
+          if(force>(weather===1?.92:1.04)&&speed>3800&&!car.spinLeft){
             car.spinLeft=1.08;car.spinDir=sign;car.skid=1.08;
             car.speed*=.68;
           }
         }
         if(i===0){
           if(a.spinLeft>0)armRecovery(a);
-          hit=Math.max(hit,a.spinLeft>0?2:1);
+          if(impact>=.065)hit=Math.max(hit,a.spinLeft>0?2:1);
         }
       }else if(closing>30){
         const rear=dz>=0?a:b,lead=dz>=0?b:a;
-        const loss=Math.min(rear.speed,closing*.67);
-        rear.speed-=loss;lead.speed=Math.min(7300,lead.speed+closing*.15);
         const offset=dx*(rear===a?1:-1);
-        rear.impactYaw=clamp(-offset*1.7,-.45,.45);
-        rear.bump=clamp((rear.bump||0)-offset*2.7,-1.3,1.3);
-        rear.skid=Math.max(rear.skid||0,clamp(closing/6800,.12,.58));
+        const severity=clamp(closing/2950,0,1);
+        const loss=Math.min(rear.speed,closing*(.46+.14*mass(lead)/(mass(rear)+mass(lead))));
+        rear.speed-=loss;lead.speed=Math.min(7300,lead.speed+loss*.74*mass(rear)/mass(lead));
+        rear.impactPulse=Math.max(rear.impactPulse||0,severity*.8);
+        lead.impactPulse=Math.max(lead.impactPulse||0,severity*.55);
+        rear.impactYaw=clamp(-offset*1.8*severity,-.42,.42);
+        lead.impactYaw=clamp(offset*.95*severity,-.24,.24);
+        rear.bump=clamp((rear.bump||0)-offset*2.7*severity,-1.3,1.3);
+        lead.bump=clamp((lead.bump||0)+offset*1.25*severity,-1.3,1.3);
+        if(closing>430)rear.skid=Math.max(rear.skid||0,clamp(closing/6800,.12,.58));
+        if(closing>950&&Math.abs(offset)>.08)lead.skid=Math.max(lead.skid||0,severity*.37);
         if(i===0){
           if(rear===player&&closing>2900&&rear.skid>0)armRecovery(player);
           hit=Math.max(hit,player.crash?2:1);
