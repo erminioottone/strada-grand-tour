@@ -26,6 +26,16 @@ async function instrumentRace(page){
         Object.assign(r.state,{x:.46,distance:test.trafficAt,speed:4600});
         test.trafficAt=0;
       }
+      if(r.state.crash==='traffic'&&test.crashStart==null)test.crashStart=r.state.elapsed;
+      if(test.crashStart!=null&&!r.state.crash&&test.crashEnd==null)test.crashEnd=r.state.elapsed;
+      if(test.hitTraffic&&r.traffic&&r.count<=0){
+        test.hitTraffic=false;
+        Object.assign(r.state,{x:-.53,distance:52000,speed:5950,turn:0,slide:0,lateral:0,air:0,jump:0});
+        r.traffic.active=[{car:3,trafficId:'test:crash',oncoming:true,distance:52185,
+          speed:2600,cruise:2600,phase:0,x:-.53}];
+        r.traffic.nextAt=r.traffic.finish;
+        for(let i=0;i<r.ai.length;i++)r.ai[i].distance=61000+i*900;
+      }
       if(test.dropFrame){test.dropFrame=false;throw new Error('Test renderer failure');}
       if(test.crashOnce&&r.count<=0){
         test.crashOnce=false;
@@ -245,3 +255,34 @@ test('selecting Dolomite snow and traffic spawns an oncoming car without affecti
   await expect(page.getByRole('dialog')).not.toBeVisible();
   expect(errors).toEqual([]);
 });
+
+for(const difficulty of ['Explorer','Touring','Racer']){
+  test('a hard traffic crash automatically rejoins in '+difficulty+' without steering or restarting',async ({page})=>{
+    const errors=[];
+    page.on('pageerror',error=>errors.push(String(error)));
+    await instrumentRace(page);
+    await page.goto('/');
+    await page.locator('#setupBtn').click();
+    await page.getByRole('button',{name:'Cortina → Falzarego'}).click();
+    await page.locator('#weatherOptions').getByRole('button',{name:'Snow'}).click();
+    await page.locator('#trafficOptions').getByRole('button',{name:'On',exact:true}).click();
+    await page.locator('#difficultyOptions').getByRole('button',{name:difficulty}).click();
+    await page.locator('#driveSetup').click();
+    const snapshot=()=>page.evaluate(()=>window.stradaTest);
+    await expect.poll(async()=> (await snapshot())?.state.count).toBeLessThan(0);
+    await page.evaluate(()=>{window.stradaTest.hitTraffic=true;});
+    await expect.poll(async()=> (await snapshot()).state.crash,{intervals:[30,70,100]}).toBe('traffic');
+    const before=(await snapshot()).state;
+    await expect.poll(async()=> (await snapshot()).crashEnd??0,{timeout:2400,intervals:[50,100]}).toBeGreaterThan(0);
+    const after=await snapshot();
+    expect(after.crashEnd-after.crashStart).toBeGreaterThanOrEqual(1);
+    expect(after.crashEnd-after.crashStart).toBeLessThan(2);
+    expect(after.state.x).toBeGreaterThan(0);
+    expect(after.state.time).toBeGreaterThan(before.time+1);
+    await page.keyboard.down('w');
+    try{await expect.poll(async()=> (await snapshot()).state.distance).toBeGreaterThan(after.state.distance+400);}
+    finally{await page.keyboard.up('w');}
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}

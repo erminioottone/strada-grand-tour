@@ -346,7 +346,8 @@ function resumeCrash(s){
 }
 function recoverCrash(s,input,d,dt,track,others){
   s.elapsed+=dt;s.drifting=false;s.drafting=false;s.boosting=false;s.pad=0;
-  if(s.crash==='settling'){
+  const traffic=s.crash==='traffic';
+  if(s.crash==='settling'||traffic){
     s.crashWait=Math.max(0,s.crashWait-dt);
     s.speed=Math.max(0,s.speed-dt*8700);
     s.lateral*=Math.exp(-dt*5.2);
@@ -355,6 +356,26 @@ function recoverCrash(s,input,d,dt,track,others){
     const air=Math.max(0,s.air-dt), u=air/1.13;
     s.air=air;s.jump=4*u*(1-u)*2.65;
     s.itemsThrough=Math.max(s.itemsThrough||0,Math.floor(s.distance/SEGMENT));
+    if(traffic){
+      s.recoveryHold+=dt;
+      if(s.crashWait>0)return s;
+      const lanes=[.53,.76,.30,.05];
+      const margin=x=>others.reduce((best,o)=>{
+        if(o.finished)return best;
+        const lead=o.distance-s.distance;
+        const relative=(o.oncoming?-o.speed:o.speed)-1150;
+        const t=relative===0?0:clamp(-lead/relative,0,.32);
+        const separation=Math.hypot((lead+relative*t)/650,(o.x-x)/.43);
+        return Math.min(best,separation);
+      },Infinity);
+      const safe=lanes.find(x=>margin(x)>1);
+      // Give a tight pack a moment to move, without ever waiting on the
+      // steering input or keeping the player stuck behind stopped traffic.
+      if(safe===undefined&&s.recoveryHold<1.6)return s;
+      s.x=safe??lanes.reduce((best,x)=>margin(x)>margin(best)?x:best);
+      s.speed=1150;s.air=0;s.jump=0;
+      return resumeCrash(s);
+    }
     if(s.crashWait>0||s.air>0)return s;
     s.crash=d.auto?'auto':'steer';
     s.speed=0;s.turn=0;s.slide=0;s.lateral=0;s.bump=0;s.impactYaw=0;s.spinLeft=0;
@@ -408,6 +429,7 @@ export function resolveContacts(player,rivals,contacts,finish,weather=0){
     if(a.finished||b.finished||a.rejoinGrace>0||b.rejoinGrace>0||ax>CONTACT_WIDTH*1.12||az>CONTACT_LENGTH*1.08||gap>1.24){contacts.delete(id);continue;}
     if(ax>=CONTACT_WIDTH||az>=CONTACT_LENGTH||gap>1.05)continue;
     if(b.oncoming){
+      if(a.crash)continue;
       const dir=dx===0?(a.x>0?1:-1):-Math.sign(dx);
       if(!contacts.has(id)){
         contacts.add(id);
@@ -419,11 +441,17 @@ export function resolveContacts(player,rivals,contacts,finish,weather=0){
         a.impactYaw=dir*.41*severity;b.impactYaw=-dir*.27*severity;
         a.impactPulse=Math.min(1,severity);b.impactPulse=severity*.56;
         a.skid=Math.max(a.skid||0,.25+severity*(weather===3?.67:.44));
-        if(speed>2500&&severity>(weather===3?.68:.85)&&!a.crash){
+        const spin=speed>2500&&severity>(weather===3?.68:.85);
+        if(spin){
           a.spinLeft=1.08;a.spinDir=dir;a.skid=1.08;
-          if(i===0)armRecovery(a);
         }
-        if(i===0)hit=Math.max(hit,a.spinLeft>0?2:1);
+        if(i===0){
+          if(spin||(severity>.46&&a.speed<1800)){
+            armRecovery(a);
+            a.crash='traffic';a.crashWait=1.10;
+          }
+          hit=Math.max(hit,a.crash||a.spinLeft>0?2:1);
+        }
       }
       const push=CONTACT_WIDTH-ax+.005;
       const before=a.x;

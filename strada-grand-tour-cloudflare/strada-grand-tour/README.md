@@ -76,6 +76,7 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
 - Choose **Snow** for longer braking distances and less grip under power.
   **Oncoming traffic** is optional in quick races; orange triangles on the
   desktop radar and a warning on both desktop and touch mark approaching cars.
+  After a hard traffic crash, the game automatically puts you back in the race.
   Friends retains its original four courses and three weather settings.
 
 - Cycle Chase, Overhead and Cockpit with **C**. TV is reserved for post-race

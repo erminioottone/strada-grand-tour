@@ -502,7 +502,7 @@ function runFrame(now,r){
   const side=Math.abs(r.state.x)>.82?(r.state.x>0?'LEFT':'RIGHT'):'';
   const recoveryHint=recovery==='steer'
     ?(touch()?(side?'Turn the wheel '+side.toLowerCase()+' to rejoin':'Turn the wheel to rejoin'):side==='LEFT'?'Steer left (A / ←) to rejoin':side==='RIGHT'?'Steer right (D / →) to rejoin':'Steer (A / D or ← / →) to rejoin')
-    :recovery==='auto'?'Waiting for a clear lane…':recovery==='settling'?'Recovering from impact…':'';
+    :recovery==='traffic'?'Traffic hit · rejoining automatically…':recovery==='auto'?'Waiting for a clear lane…':recovery==='settling'?'Recovering from impact…':'';
   const message=room?.closed?(room.closeReason==='left'?'Your friend left. Finish this run!':'Online room ended. Finish this run locally!'):room?.offline?'Connection lost. Reconnecting…':
     waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Explorer · Auto gas on':touch()?'Hold GAS to go':'Hold W / ↑ to accelerate'):
     recoveryHint||(r.clock<r.noticeUntil?r.notice:'');
