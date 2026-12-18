@@ -55,7 +55,7 @@ export function buildTrack(stage){
 }
 export function startDriver(x=0){
   return {x,distance:0,speed:0,elapsed:0,maxSpeed:0,offroad:0,turn:0,slide:0,charge:50,
-    air:0,jump:0,pad:0,stars:0,jumps:0,driftTime:0,boosting:false,boostTime:0,drafting:false};
+    air:0,jump:0,pad:0,lateral:0,settle:0,stars:0,jumps:0,driftTime:0,boosting:false,boostTime:0,drafting:false};
 }
 export function createRivals(car){
   return [0,1,2,3,4].map(i=>({
@@ -72,13 +72,16 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const curve=track[idx].curve;
   const s={...startDriver(),...state};
   s.event=null;
+  tickContact(s,dt);
+  if(s.crash)return recoverCrash(s,input,d,dt,track,others);
   const offroad=Math.abs(s.x)>1 && !s.air;
-  const gas=input.gas||(d.auto&&!input.brake);
+  const gas=!input.brake&&(input.gas||d.auto);
   const target=clamp(input.steer||0,-1,1);
   const drift=input.drift&&Math.abs(target)>.15&&s.speed>.38*max&&!s.air&&!offroad;
   const draft=others.some(o=>o.distance>s.distance+380&&o.distance<s.distance+3600&&Math.abs(o.x-s.x)<.26);
-  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(drift?7:13)));
-  s.slide+=((drift?target:0)-s.slide)*(1-Math.exp(-dt*5.5));
+  const entering=Math.abs(target)>Math.abs(s.turn);
+  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?8:11)));
+  s.settle*=Math.exp(-dt*11);
   s.drafting=draft&&s.speed>max*.5&&!offroad;
   s.drifting=!!drift;
   s.pad=Math.max(0,s.pad-dt);
@@ -88,6 +91,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   if(!s.boosting) s.charge=Math.min(100,s.charge+c.charge*dt*((drift?(settings.car===5?42:32):0)+(s.drafting?16:0)));
   const limit=Math.min(d.auto?6800:7300,max*(s.boosting?1.32:s.drafting?1.065:1));
   let acceleration=(gas?.51:-.17)+(s.boosting?.76:0)-(input.brake?1.15:0)-(drift?.11:0);
+  if(s.skid>0)acceleration=Math.min(acceleration,s.spinLeft>0?-.21:.10);
   if(s.speed>limit) acceleration=Math.min(acceleration,-.54);
   if(offroad){
     const rough=settings.car===3?.24:.4;
@@ -97,18 +101,25 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   s.speed=clamp(s.speed+acceleration*max*dt,0,Math.max(limit,s.speed));
   const ratio=s.speed/max;
   const traction=c.grip*weather.grip*d.grip;
-  const steer=(s.turn+.23*s.slide)*1.58*(.22+.78*ratio)*traction;
-  const outward=curve*ratio*ratio*.62/(weather.grip*d.grip);
-  s.x+=(steer-outward)*dt*(s.air?.38:1);
-  if(d.assist) s.x-=s.x*Math.min(.92,d.assist*dt)*(Math.abs(target)<.1?1:.12);
-  s.x=clamp(s.x,-1.16,1.16);
+  const steer=s.turn*ratio*(2.08-.66*Math.min(ratio,1.4));
+  const outward=curve*ratio*ratio*.60/Math.sqrt(traction);
+  const alignment=d.assist*s.x*(Math.abs(target)<.1?.8:.11)*Math.min(1,ratio*3);
+  const desired=(steer*(drift?1.22:1)*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
+  const recovery=s.air?1.5:offroad?4.5:drift?3.5:8.6*traction;
+  s.lateral+=(desired-s.lateral)*(1-Math.exp(-dt*recovery));
+  if(!s.speed&&!s.air)s.lateral=0;
+  s.x=clamp(s.x+(s.lateral+s.bump)*dt,-1.16,1.16);
+  if(Math.abs(s.x)>=1.16&&s.x*s.lateral>0)s.lateral=0;
+  const yaw=(drift?s.turn*.83:s.turn*.18-outward*.22)*Math.min(1,ratio);
+  s.slide+=(yaw-s.slide)*(1-Math.exp(-dt*(drift?5:7*traction)));
   s.distance=Math.min(track.length*SEGMENT,s.distance+s.speed*dt);
   s.elapsed+=dt;
   s.maxSpeed=Math.max(s.maxSpeed,s.speed);
   if(drift) s.driftTime+=dt;
   if(s.boosting) s.boostTime+=dt;
   s.air=Math.max(0,s.air-dt);
-  for(let i=idx+1;i<=Math.floor(s.distance/SEGMENT)&&i<track.length;i++){
+  const lastItem=Math.max(idx,s.itemsThrough??idx);
+  for(let i=lastItem+1;i<=Math.floor(s.distance/SEGMENT)&&i<track.length;i++){
     const item=track[i].item;
     if(!item||Math.abs(s.x-item.x)>(item.kind==='star'?.26:.355)) continue;
     if(item.kind==='ramp'&&s.speed>max*.35){
@@ -119,10 +130,11 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
       s.stars++; s.charge=Math.min(100,s.charge+18*c.charge); s.event='star';
     }
   }
+  s.itemsThrough=Math.max(lastItem,Math.floor(s.distance/SEGMENT));
   const u=s.air/1.13;
   s.jump=4*u*(1-u)*2.65;
   if(state.air>0&&s.air===0){
-    s.charge=Math.min(100,s.charge+15); s.pad=.58; s.event='land';
+    s.charge=Math.min(100,s.charge+15); s.pad=.58; s.settle=1; s.event='land';
   }
   return s;
 }
@@ -131,6 +143,7 @@ export function updateRivals(ai,state,settings,dt,track){
   const base=6800*d.speed*CARS[settings.car].pace;
   for(const [i,a] of ai.entries()){
     if(a.finished) continue;
+    tickContact(a,dt);
     const k=Math.min(track.length-1,Math.floor(a.distance/SEGMENT));
     const bend=track[k].curve;
     const surge=Math.sin(state.elapsed*.88+i*1.83);
@@ -140,25 +153,187 @@ export function updateRivals(ai,state,settings,dt,track){
     const headroom=clamp((7300/base-1)/.14,.28,1);
     const pace=(a.pace-1+challenge)*headroom;
     const speed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-.035*Math.abs(bend)));
-    a.speed=Math.min(a.speed+.49*base*dt,speed);
+    a.speed+=(clamp(speed-a.speed,-base*.72,base*.49))*dt*(Math.abs(speed-a.speed)<base*.13?4:1);
+    a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
     const lane=.55*Math.sin(a.distance/10100+i*2.7)+bend*.17;
     let desired=k<34?a.x:lane;
     for(const b of [...ai,state]){
       if(a===b||Math.abs(b.distance-a.distance)>1100)continue;
       if(Math.abs(b.x-a.x)<.39) desired=b.x+(a.x<b.x?-.44:.44);
     }
-    a.turn=clamp((desired-a.x)*2.3,-1,1);
-    a.x=clamp(a.x+a.turn*dt*.69,-.87,.87);
+    const wanted=clamp((desired-a.x)*2.25,-1,1);
+    a.turn=(a.turn||0)+(wanted-(a.turn||0))*(1-Math.exp(-dt*5));
+    const rate=a.turn*.72*Math.min(1,a.speed/(base*.7));
+    a.lateral=(a.lateral||0)+(rate-(a.lateral||0))*(1-Math.exp(-dt*6));
+    const projected=a.x+(a.lateral*(a.spinLeft>0?.23:1)+a.bump)*dt;
+    // Rivals stay on the racing line normally, but an impact can send them onto the verge.
+    const edge=(a.skid>0||Math.abs(a.x)>.87)?1.16:.87;
+    a.x=clamp(projected,-edge,edge);
     a.distance=Math.min(track.length*SEGMENT,a.distance+a.speed*dt);
     a.air=Math.max(0,(a.air||0)-dt);
-    for(let j=k+1;j<=Math.floor(a.distance/SEGMENT)&&j<track.length;j++){
+    const lastItem=Math.max(k,a.itemsThrough??k);
+    for(let j=lastItem+1;j<=Math.floor(a.distance/SEGMENT)&&j<track.length;j++){
       const item=track[j].item;
       if(item?.kind==='ramp'&&Math.abs(a.x-item.x)<.355)a.air=1.13;
     }
+    a.itemsThrough=Math.max(lastItem,Math.floor(a.distance/SEGMENT));
     const u=a.air/1.13;
     a.jump=4*u*(1-u)*2.65;
     if(a.distance===track.length*SEGMENT){a.finished=true;a.time=state.elapsed;}
   }
+}
+const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
+const smoothContact=t=>t*t*(3-2*t);
+export function contactView(car){
+  const u=clamp(1-(car.spinLeft||0)/1.08,0,1);
+  return (car.impactYaw||0)+(car.spinLeft>0?(car.spinDir||1)*Math.PI*2*smoothContact(u):0);
+}
+function tickContact(car,dt){
+  car.impactYaw=(car.impactYaw||0)*Math.exp(-dt*5.7);
+  car.skid=Math.max(0,(car.skid||0)-dt);
+  car.spinLeft=Math.max(0,(car.spinLeft||0)-dt);
+  car.bump=(car.bump||0)*Math.exp(-dt*4.9);
+  car.rejoinGrace=Math.max(0,(car.rejoinGrace||0)-dt);
+}
+function armRecovery(car){
+  if(car.crash||car.rejoinGrace>0)return;
+  car.crash='settling';
+  car.crashWait=Math.max(.56,car.spinLeft||0);
+  car.recoverySteer=0;
+  car.recoveryHold=0;
+}
+function rejoinClear(car,x,others){
+  return !others.some(o=>!o.finished&&Math.abs(o.x-x)<.42&&
+    o.distance>car.distance-615&&o.distance<car.distance+494);
+}
+function resumeCrash(s){
+  s.crash=null;s.crashWait=0;s.rejoinGrace=1.05;
+  s.turn=0;s.slide=0;s.lateral=0;s.bump=0;s.skid=0;s.impactYaw=0;s.spinLeft=0;
+  s.event='rejoin';
+  return s;
+}
+function recoverCrash(s,input,d,dt,track,others){
+  s.elapsed+=dt;s.drifting=false;s.drafting=false;s.boosting=false;s.pad=0;
+  if(s.crash==='settling'){
+    s.crashWait=Math.max(0,s.crashWait-dt);
+    s.speed=Math.max(0,s.speed-dt*8700);
+    s.lateral*=Math.exp(-dt*5.2);
+    s.x=clamp(s.x+(s.lateral+s.bump)*dt,-1.16,1.16);
+    s.distance=Math.min(track.length*SEGMENT,s.distance+s.speed*dt*.65);
+    const air=Math.max(0,s.air-dt), u=air/1.13;
+    s.air=air;s.jump=4*u*(1-u)*2.65;
+    s.itemsThrough=Math.max(s.itemsThrough||0,Math.floor(s.distance/SEGMENT));
+    if(s.crashWait>0||s.air>0)return s;
+    s.crash=d.auto?'auto':'steer';
+    s.speed=0;s.turn=0;s.slide=0;s.lateral=0;s.bump=0;s.impactYaw=0;s.spinLeft=0;
+  }
+  if(s.crash==='auto'){
+    s.recoveryHold+=dt;
+    const candidates=[clamp(s.x,-.52,.52),0,-.52,.52,-.72,.72].sort((a,b)=>Math.abs(a-s.x)-Math.abs(b-s.x));
+    let lane=candidates.find(x=>rejoinClear(s,x,others));
+    if(lane===undefined&&s.recoveryHold>1.45){
+      lane=candidates.slice().sort((a,b)=>{
+        const clearance=x=>others.reduce((best,o)=>o.finished?best:Math.min(best,Math.hypot((o.distance-s.distance)/500,(o.x-x)/.31)),Infinity);
+        return clearance(b)-clearance(a);
+      })[0];
+    }
+    if(lane!==undefined){s.x=lane;return resumeCrash(s);}
+    return s;
+  }
+  const steer=clamp(input.steer||0,-1,1);
+  s.speed=0;
+  const inLane=Math.abs(s.x)<=.82;
+  const toward=inLane||s.x*steer<0;
+  if(Math.abs(steer)>.14&&toward){
+    s.recoverySteer+=Math.abs(steer)*dt;
+    // At low speed, allow the wheel alone to inch the car back into the lane.
+    if(!inLane||s.x*steer<0){
+      const x=s.x+steer*1.1*dt;
+      s.x=s.x*x<=0?0:clamp(x,-1.16,1.16);
+    }
+    s.turn=steer*.62;
+    if(Math.abs(s.x)<=.82&&s.recoverySteer>=.22&&rejoinClear(s,s.x,others))return resumeCrash(s);
+  }else{
+    s.turn*=Math.exp(-dt*12);
+    s.recoverySteer=0;
+  }
+  return s;
+}
+export function resolveContacts(player,rivals,contacts,finish){
+  const cars=[player,...rivals];
+  let hit=0;
+  for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){
+    const a=cars[i],b=cars[j],id=i+':'+j;
+    const dx=b.x-a.x,dz=b.distance-a.distance;
+    const ax=Math.abs(dx),az=Math.abs(dz);
+    const gap=Math.abs((b.jump||0)-(a.jump||0));
+    if(a.finished||b.finished||a.rejoinGrace>0||b.rejoinGrace>0||ax>CONTACT_WIDTH*1.12||az>CONTACT_LENGTH*1.08||gap>1.24){contacts.delete(id);continue;}
+    if(ax>=CONTACT_WIDTH||az>=CONTACT_LENGTH||gap>1.05)continue;
+    const side=ax/CONTACT_WIDTH>=az/CONTACT_LENGTH;
+    const sideSign=Math.sign(dx)||((i+j)%2?1:-1);
+    const closing=Math.max(0,(a.speed-b.speed)*(Math.sign(dz)||1));
+    const across=Math.max(0,sideSign*((a.lateral||0)-(b.lateral||0)+(a.bump||0)-(b.bump||0)));
+    if(!contacts.has(id)){
+      contacts.add(id);
+      if(a.crash||b.crash){
+        // A recovering car still occupies space, but contact cannot restart recovery.
+      }else if(side){
+        const impact=clamp(across*.65+closing/8500,.10,1.35);
+        const dir=sideSign;
+        a.bump=clamp((a.bump||0)-dir*(.20+impact*.77),-1.6,1.6);
+        b.bump=clamp((b.bump||0)+dir*(.20+impact*.77),-1.6,1.6);
+        for(const [car,sign] of [[a,-dir],[b,dir]]){
+          const speed=car.speed;
+          car.speed=Math.max(0,speed*(1-(.035+impact*.117)));
+          car.impactYaw=sign*(.20+impact*.48);
+          car.skid=Math.max(car.skid||0,.20+impact*.42);
+          if(impact>.92&&speed>3800&&!car.spinLeft){
+            car.spinLeft=1.08;car.spinDir=sign;car.skid=1.08;
+            car.speed*=.68;
+          }
+        }
+        if(i===0){
+          if(a.spinLeft>0)armRecovery(a);
+          hit=Math.max(hit,a.spinLeft>0?2:1);
+        }
+      }else if(closing>30){
+        const rear=dz>=0?a:b,lead=dz>=0?b:a;
+        const loss=Math.min(rear.speed,closing*.67);
+        rear.speed-=loss;lead.speed=Math.min(7300,lead.speed+closing*.15);
+        const offset=dx*(rear===a?1:-1);
+        rear.impactYaw=clamp(-offset*1.7,-.45,.45);
+        rear.bump=clamp((rear.bump||0)-offset*2.7,-1.3,1.3);
+        rear.skid=Math.max(rear.skid||0,clamp(closing/6800,.12,.58));
+        if(i===0){
+          if(rear===player&&closing>2900&&rear.skid>0)armRecovery(player);
+          hit=Math.max(hit,player.crash?2:1);
+        }
+      }
+    }
+    // Separate touching bodies without repeatedly applying an impact. At a
+    // verge, give any displacement the pinned car can't take to the other.
+    if(a.crash&&a.crash!=='settling'){
+      if(side)b.x=clamp(a.x+sideSign*(CONTACT_WIDTH+.004),-1.16,1.16);
+      else b.distance=clamp(a.distance+(Math.sign(dz)||1)*(CONTACT_LENGTH+2),0,finish);
+      continue;
+    }
+    if(side){
+      const push=CONTACT_WIDTH-ax+.004;
+      const x0=a.x,x1=b.x;
+      a.x=clamp(x0-sideSign*push*.5,-1.16,1.16);
+      b.x=clamp(x1+sideSign*(push-Math.abs(a.x-x0)),-1.16,1.16);
+      a.x=clamp(x0-sideSign*(push-Math.abs(b.x-x1)),-1.16,1.16);
+    }else{
+      const rear=dz>=0?a:b,lead=dz>=0?b:a;
+      const push=CONTACT_LENGTH-az+2;
+      const old=rear.distance;
+      rear.distance=Math.max(0,old-push*.62);
+      const oldLead=lead.distance;
+      lead.distance=Math.min(finish,oldLead+push-(old-rear.distance));
+      rear.distance=Math.max(0,old-push+(lead.distance-oldLead));
+    }
+  }
+  return hit;
 }
 export function raceOrder(ai,s,car){
   return [...ai,{car,distance:s.distance,time:s.elapsed}].sort((a,b)=>

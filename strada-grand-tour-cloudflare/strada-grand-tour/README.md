@@ -20,11 +20,14 @@ A Grand Tour awards 12, 9, 7, 5, 3 and 1 point by finishing position. The most r
 | Steer | Left and right arrows or A and D | Drag the wheel and release to straighten |
 | Accelerate | Up arrow or W | Gas |
 | Brake | Down arrow or S | Brake |
-| Drift | Shift while steering | Hold Drift while steering, or turn the wheel hard |
+| Drift | Shift while steering | Hold Drift while steering |
 | Boost | Space | Boost |
-| Pause or leave | Escape | Top right button |
+| Camera | C | Camera button |
+| Pause or leave | Escape | Pause button (top right) |
 
-Explorer has automatic acceleration and steering assistance. Touring uses manual acceleration with gentle steering help. Racer has manual steering. Rain reduces grip.
+Explorer has automatic acceleration and steering assistance. Touring uses manual acceleration with gentle steering help. Racer has manual steering. Rain reduces grip. The controls follow the letters printed on the keyboard, including AZERTY. Portrait and landscape both work without a rotation prompt.
+
+After a hard hit in a solo race, Explorer returns you to a clear lane automatically. In Touring and Racer, steer toward the road, then accelerate. The clock keeps running. Glancing contact can change your line without resetting the car.
 
 Collect gold stars, drift and follow a rival closely to recharge. Blue pads provide a burst of speed. Hit yellow ramps at speed for a jump and a landing bonus. The speaker button turns on engine noise and sound effects.
 

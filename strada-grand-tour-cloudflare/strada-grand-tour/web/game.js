@@ -1,4 +1,4 @@
-import {CARS,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime} from './data.js';
+import {CARS,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime,resolveContacts} from './data.js';
 import {Renderer} from './render.js';
 import {drawMenu} from './menu.js';
 import {drawHUD,place} from './hud.js';
@@ -29,8 +29,24 @@ let cup=read('tour-v1');
 if(!cup||!valid(cup.round,4)||!valid(cup.car,6)||!valid(cup.difficulty,3)||!valid(cup.weather,3)||
    !Array.isArray(cup.scores)||cup.scores.length!==6||!cup.scores.every(n=>valid(n,49))||
    !Array.isArray(cup.standing)||new Set(cup.standing).size!==6||cup.standing.length!==6||!cup.standing.every(n=>valid(n,6)))cup=null;
-let race=null,room=null,renderer,frameId,hot='',art,dialogClose,toastTimer,portraitPlay=false;
-const keys=controls({active:()=>race&&!race.finished&&!modal.open&&!rotationBlocked(),pause,close:closeDialog});
+let race=null,room=null,renderer,frameId,hot='',art,dialogClose,toastTimer;
+const views=['Chase','Overhead','Cockpit','TV'];
+let view=read('camera',0);
+if(!valid(view,views.length))view=0;
+function syncCamera(){
+  const b=$('cameraBtn');
+  $('race').dataset.camera=views[view].toLowerCase();
+  b.innerHTML=views[view].toUpperCase()+' <kbd>C</kbd>';
+  b.setAttribute('aria-label','Camera: '+views[view]+'. Change camera (C)');
+  $('cameraStatus').textContent=views[view]+' camera';
+}
+function changeCamera(){
+  view=(view+1)%views.length;
+  save('camera',view);syncCamera();
+}
+$('cameraBtn').onclick=changeCamera;
+syncCamera();
+const keys=controls({active:()=>race&&!race.finished&&!modal.open,pause,close:closeDialog,changeCamera});
 const avatar=id=>'style="--pos:'+((id%3)*50)+'% '+(id>2?100:0)+'%"';
 const stageArt=i=>'style="--x:'+['16%','17%','78%','61%'][i]+';--y:'+i*100/3+'%"';
 const shot=i=>'<div class="scenic" '+stageArt(i)+'><h3>'+STAGES[i].name+'</h3></div>';
@@ -171,9 +187,11 @@ function help(){
   show('How to play','Strada   /   Driving school',`
     <div class="facts">
       <div><b>Steer</b>Use ← → or A and D. On a touchscreen, drag the wheel with your right thumb. Lift to straighten.</div>
-      <div><b>Gas and brake</b>Use ↑ ↓ or W and S, or hold the pedals. Explorer gives you automatic gas and steering help.</div>
-      <div><b>Drift and draft</b>Turn while holding Shift or Drift. On touch, a hard turn also drifts. Follow close behind a rival for a slipstream.</div>
+      <div><b>Gas and brake</b>Use W / ↑ to accelerate and S / ↓ to brake, or hold the pedals. Explorer accelerates for you. Choose Touring or Racer for manual throttle.</div>
+      <div><b>Drift and draft</b>Turn while holding Shift or Drift. On touch, hold Drift with a spare finger while turning. Follow close behind a rival for a slipstream.</div>
       <div><b>Boost</b>Hold Space or Boost. Drifting, slipstreaming and gold stars refill your turbo. Blue pads give free speed.</div>
+      <div><b>Camera</b>Press C or tap the camera button to cycle Chase, Overhead, Cockpit and TV. Portrait and landscape both work.</div>
+      <div><b>After a big crash</b>Explorer returns your car to a clear lane automatically. In Touring and Racer, steer toward the road, then accelerate. The race clock keeps running.</div>
       <div><b>Take flight</b>Hit the gold ramps at speed. A clean landing gives you an extra burst of turbo.</div>
       <div><b>Win the tour</b>Score points across four stages. Each round is saved on this device. Press Escape or Ⅱ to pause a solo race.</div>
     </div>`+primary('helpDone','Got it')+'<button class="text-button" id="parentsBtn">For grown-ups</button>',hide,true);
@@ -297,21 +315,19 @@ function roomChanged(current){
   }
 }
 
-function rotationBlocked(){return touch()&&innerHeight>innerWidth&&!portraitPlay&&!room;}
 function layout(){
   if(!race){home();return;}
   renderer.resize();
   $('touch').hidden=!touch();
-  $('race').classList.toggle('portrait-ok',!rotationBlocked());
-  if(rotationBlocked()){keys.reset();audio.stop();}
+  $('race').classList.toggle('touch-race',touch());
 }
-$('continuePortrait').onclick=()=>{portraitPlay=true;layout();};
 window.addEventListener('resize',layout);
 coarse.addEventListener?.('change',layout);
 function startRace(opts){
   hide();keys.reset();cancelAnimationFrame(frameId);
   $('garage').hidden=true;$('race').hidden=false;
-  $('pauseBtn').textContent=room?'×':'Ⅱ';
+  $('gameCanvas').focus({preventScroll:true});
+  $('pauseBtn').innerHTML=room?'<span class="pause-icon" aria-hidden="true">×</span> Leave':'<span class="pause-icon" aria-hidden="true">Ⅱ</span> Pause';
   $('pauseBtn').setAttribute('aria-label',room?'Leave friend race':'Pause race');
   const rivals=opts.mode===1||opts.mode===3;
   const ai=rivals?createRivals(opts.car):[];
@@ -320,9 +336,8 @@ function startRace(opts){
   const t=performance.now();
   race={opts,ai,track:buildTrack(opts.stage),state:startDriver(room?(room.slot===1?-.46:.46):rivals?-.46:0),
     count:3,clock:0,last:t,paused:false,finished:false,prevCount:0,position:ai.length||1,
-    effect:'',effectUntil:0,notice:'',noticeUntil:0,speaker:null,chatAfter:5};
+    effect:'',effectUntil:0,notice:'',noticeUntil:0,speaker:null,chatAfter:5,contacts:new Set()};
   layout();
-  if(screen.orientation?.lock&&document.fullscreenElement)screen.orientation.lock('landscape').catch(()=>{});
   if(audio.enabled)audio.ctx.resume().catch(()=>{});
   frameId=requestAnimationFrame(frame);
 }
@@ -337,7 +352,7 @@ function pause(){
     race.paused=true;
     show('Pit stop','Race paused',shot(race.opts.stage)+
       '<p>Hold Shift as you turn to drift. Hold Space to use your boost.</p>'+
-      primary('resumeBtn','Resume')+actions(secondary('retryBtn','Restart'),secondary('quitRace','Main menu'))+
+      primary('resumeBtn','Resume')+actions(secondary('retryBtn','Restart'),secondary('quitRace','Quit race'))+
       '<button class="text-button" id="raceSound">Sound '+(audio.enabled?'on':'off')+'</button>',resume);
     $('resumeBtn').onclick=resume;$('retryBtn').onclick=()=>startRace(race.opts);
     $('raceSound').onclick=()=>{sound();$('raceSound').textContent='Sound '+(audio.enabled?'on':'off');};
@@ -348,11 +363,12 @@ function resume(){
   hide();
   if(!race)return;
   race.last=performance.now();race.paused=false;
+  $('gameCanvas').focus({preventScroll:true});
 }
 $('pauseBtn').onclick=pause;
 function blurGame(){
   keys.reset();audio.stop();
-  if(race&&!room&&!race.finished&&!rotationBlocked())pause();
+  if(race&&!room&&!race.finished)pause();
 }
 window.addEventListener('blur',blurGame);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)blurGame();else if(race)race.last=performance.now();});
@@ -374,9 +390,17 @@ function advance(dt,inp,remote){
   const r=race;
   const before=r.state;
   const s=r.state=stepPhysics(before,inp,r.opts,dt,r.track,room?remote:r.ai);
-  if(r.ai.length)updateRivals(r.ai,s,r.opts,dt,r.track);
+  if(r.ai.length){
+    updateRivals(r.ai,s,r.opts,dt,r.track);
+    const impact=resolveContacts(s,r.ai,r.contacts,r.track.length*SEGMENT);
+    if(impact&&!s.event){
+      r.effect=impact===2?'SPIN OUT':'CONTACT';
+      r.effectUntil=r.clock+.6;
+      audio.chime(impact===2?98:140,.14);
+    }
+  }
   if(s.event){
-    r.effect={ramp:'LIFT OFF!',star:'+ STAR',pad:'TURBO PAD',land:'NICE LANDING!'}[s.event];
+    r.effect={ramp:'LIFT OFF!',star:'+ STAR',pad:'TURBO PAD',land:'NICE LANDING!',rejoin:'BACK ON TRACK'}[s.event];
     r.effectUntil=r.clock+.72;
     audio.chime(s.event==='star'?784+52*(s.stars%4):523);
     if(s.event==='land'){
@@ -402,7 +426,7 @@ function frame(now){
   if(!r||r.finished)return;
   const dt=Math.max(0,Math.min(.15,(now-r.last)/1000));
   r.last=now;
-  if(r.paused||rotationBlocked()){frameId=requestAnimationFrame(frame);return;}
+  if(r.paused){frameId=requestAnimationFrame(frame);return;}
   r.clock+=dt;
   const remote=room?.remote(r.track.length*SEGMENT)||[];
   const left=r.count;
@@ -425,13 +449,18 @@ function frame(now){
   }
   if(room)room.share(r.state);
   const waiting=r.count>0;
+  const recovery=r.state.crash;
+  const side=Math.abs(r.state.x)>.82?(r.state.x>0?'LEFT':'RIGHT'):'';
+  const recoveryHint=recovery==='steer'
+    ?(touch()?('Turn the wheel '+side+' to rejoin'):side==='LEFT'?'Steer left (A / ←) to rejoin':side==='RIGHT'?'Steer right (D / →) to rejoin':'Steer (A / D or ← / →) to rejoin')
+    :recovery==='auto'?'Waiting for a clear lane…':recovery==='settling'?'Recovering from impact…':'';
   const message=room?.closed?'Your friend left. Finish this run!':room?.offline?'Connection lost. Reconnecting…':
-    waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Auto gas on · Steer and boost!':touch()?'Hold GAS to go':'Hold ↑ or W to go'):
-    r.clock<r.noticeUntil?r.notice:'';
+    waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Explorer · Auto gas on':touch()?'Hold GAS to go':'Hold W / ↑ to accelerate'):
+    recoveryHint||(r.clock<r.noticeUntil?r.notice:'');
   const display={touch:touch(),notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',
     countdown:waiting?String(tick):r.count>-.65?'VIA!':''};
   const others=room?remote:r.ai;
-  renderer.render(r.state,{...r.opts,brake:inp.brake},r.track,others,r.clock);
+  renderer.render(r.state,{...r.opts,view,brake:inp.brake},r.track,others,r.clock);
   drawHUD(renderer.ctx,renderer.w,renderer.h,r.state,r.opts,r.track,others,art.crew,display);
   if(r.finished){finish();return;}
   frameId=requestAnimationFrame(frame);

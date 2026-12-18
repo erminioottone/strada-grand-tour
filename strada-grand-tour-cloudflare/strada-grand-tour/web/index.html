@@ -29,8 +29,13 @@
     <div id="loading" role="status">STRADA <span>GRAND TOUR</span></div>
   </main>
   <section id="race" hidden aria-label="Race">
-    <canvas id="gameCanvas" aria-label="Race through Italy. Use arrow keys to drive, Shift to drift and Space for boost."></canvas>
-    <button id="pauseBtn" aria-label="Pause race">Ⅱ</button>
+    <canvas id="gameCanvas" tabindex="-1" aria-label="Race through Italy. W or Up to accelerate, S or Down to brake, A and D or arrows to steer, Shift to drift, Space for boost, C for camera."></canvas>
+    <button id="pauseBtn" type="button" aria-label="Pause race"><span class="pause-icon" aria-hidden="true">Ⅱ</span> <span>Pause</span></button>
+    <div class="race-tools">
+      <button id="cameraBtn" type="button" aria-label="Change camera (C)">CHASE <kbd>C</kbd></button>
+      <span class="desktop-keys" aria-label="Keyboard driving controls">W / ↑ Gas · S / ↓ Brake · A D / ← → Steer · Space Boost · Shift Drift</span>
+      <span id="cameraStatus" class="sr-only" aria-live="polite"></span>
+    </div>
     <div id="touch">
       <div class="pedals">
         <button id="brake" aria-label="Hold brake">Brake</button>
@@ -50,7 +55,6 @@
         <button id="drift" aria-label="Hold drift while turning">Drift</button>
       </div>
     </div>
-    <div id="rotateOverlay"><strong>Turn your screen sideways</strong><p>Landscape gives you room to steer.</p><button id="continuePortrait">Drive in portrait</button></div>
   </section>
   <dialog id="modal" aria-labelledby="modalTitle">
     <button id="closeModal" aria-label="Close dialog">×</button>

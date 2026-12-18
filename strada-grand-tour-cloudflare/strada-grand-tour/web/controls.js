@@ -1,6 +1,25 @@
-export function controls({active,pause,close}){
+export function controls({active,pause,close,changeCamera}){
   const $=id=>document.getElementById(id);
-  const keys=new Set(),holds=new Map();
+  // Key labels, not US physical positions: a French AZERTY W key reports KeyZ.
+  // Keep the action under its physical identifier so keyup also works after
+  // a modifier changes the printable value reported by the keyboard.
+  const keys=new Map(),holds=new Map();
+  const validCode=/^(?:Arrow(?:Left|Right|Up|Down)|Key[WASDC]|Shift(?:Left|Right)|Space|Escape)$/;
+  const stateFor=e=>{
+    const key=e.key;
+    if(typeof key==='string'&&key.length===1){
+      if(key===' ')return 'Space';
+      const letter=key.toUpperCase();
+      return /^[WASDC]$/.test(letter)?'Key'+letter:'';
+    }
+    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape'].includes(key))return key;
+    if(key==='Shift')return e.code==='ShiftRight'?'ShiftRight':'ShiftLeft';
+    return validCode.test(e.code||'')?e.code:'';
+  };
+  const idFor=e=>e.code&&e.code!=='Unidentified'?e.code:stateFor(e);
+  const has=code=>[...keys.values()].includes(code);
+  const editable=el=>!!(el?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName||''));
+
   let wheelId=null,startX=0,touchTurn=0;
   const wheel=$('steering'),rim=wheel.querySelector('svg');
   const paint=x=>{
@@ -12,26 +31,32 @@ export function controls({active,pause,close}){
     for(const b of document.querySelectorAll('#touch .held'))b.classList.remove('held');
   }
   function read(){
-    const left=keys.has('ArrowLeft')||keys.has('KeyA');
-    const right=keys.has('ArrowRight')||keys.has('KeyD');
+    const left=has('ArrowLeft')||has('KeyA');
+    const right=has('ArrowRight')||has('KeyD');
     return {
-      gas:holds.has('gas')||keys.has('ArrowUp')||keys.has('KeyW'),
-      brake:holds.has('brake')||keys.has('ArrowDown')||keys.has('KeyS'),
+      gas:holds.has('gas')||has('ArrowUp')||has('KeyW'),
+      brake:holds.has('brake')||has('ArrowDown')||has('KeyS'),
       steer:wheelId===null?Number(right)-Number(left):touchTurn,
-      drift:holds.has('drift')||keys.has('ShiftLeft')||keys.has('ShiftRight')||Math.abs(touchTurn)>.88,
-      boost:holds.has('boost')||keys.has('Space')
+      drift:holds.has('drift')||has('ShiftLeft')||has('ShiftRight'),
+      boost:holds.has('boost')||has('Space')
     };
   }
   window.addEventListener('keydown',e=>{
-    if(e.code==='Escape'){
+    const action=stateFor(e);
+    if(action==='Escape'){
+      if(!$('modal').open&&!active())return;
       e.preventDefault();
-      if($('modal').open)close();else if(active())pause();
+      if(e.repeat)return;
+      if($('modal').open)close();else pause();
       return;
     }
-    if(!active()||!/^((Arrow(Left|Right|Up|Down))|Key[WASD]|Shift(Left|Right)|Space)$/.test(e.code))return;
-    e.preventDefault();keys.add(e.code);paint(read().steer);
+    if(!active()||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||editable(e.target))return;
+    if(action==='KeyC'){e.preventDefault();if(!e.repeat)changeCamera();return;}
+    if(!action)return;
+    e.preventDefault();
+    keys.set(idFor(e),action);paint(read().steer);
   });
-  window.addEventListener('keyup',e=>{keys.delete(e.code);if(active())paint(read().steer);});
+  window.addEventListener('keyup',e=>{keys.delete(idFor(e));if(active())paint(read().steer);});
   for(const id of ['gas','brake','drift','boost']){
     const el=$(id);
     el.addEventListener('pointerdown',e=>{

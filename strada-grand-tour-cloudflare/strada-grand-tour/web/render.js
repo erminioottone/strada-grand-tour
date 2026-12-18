@@ -1,4 +1,4 @@
-import {STAGES,CARS,SEGMENT,METRES,HALF_ROAD,clamp} from './data.js';
+import {STAGES,CARS,SEGMENT,METRES,HALF_ROAD,clamp,contactView} from './data.js';
 import {drawCar} from './cars.js';
 import {polygon,oval,gradient,hash,environmentArt,drawGate,drawToken} from './art.js';
 
@@ -11,29 +11,53 @@ function sample(track,u){
   const a=track[i],b=track[i+1];
   return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t),heading:mix(a.heading,b.heading,t)};
 }
-function camera(track,state,W,H,boost){
+function camera(track,state,W,H,boost,view=0){
   const u=state.distance/SEGMENT;
   const road=sample(track,u);
   const ahead=sample(track,u+10);
-  const heading=mix(road.heading,ahead.heading,.47)+state.turn*.026;
-  const slope=(ahead.y-road.y)/(10*METRES);
-  const cs=Math.cos(heading),sn=Math.sin(heading);
-  const focal=Math.min(H*.975,W*.849)*(1-.105*boost);
-  const baseHeight=3.12+state.jump*.53+.16*boost;
-  const camZ=8.65+.66*boost;
-  const shift=state.x*HALF_ROAD*.92;
-  const horizon=H*.396;
+  let heading=mix(road.heading,ahead.heading,.47)+state.turn*.021;
+  let slope=(ahead.y-road.y)/(10*METRES), tilt=0;
+  let focal=Math.min(H*.975,W*.849)*(1-.105*boost);
+  let height=3.12+state.jump*.53+.16*boost, back=8.65+.66*boost;
+  let side=state.x*HALF_ROAD*.92, horizon=H*.396, anchor=road;
+  if(view===1){
+    // A genuinely elevated, downward-looking view rather than a zoomed chase cam.
+    height=20+state.jump*.19;back=18;tilt=.64;horizon=H*.49;
+    focal=Math.min(H*.93,W*1.14);side=state.x*HALF_ROAD*.64;
+    heading=mix(road.heading,ahead.heading,.28);
+  }else if(view===2){
+    height=1.36+state.jump*.8-.08*state.settle;back=.85;horizon=H*.415;
+    focal=Math.min(H*.83,W*.83);side=state.x*HALF_ROAD;
+    heading=mix(road.heading,ahead.heading,.17)+state.slide*.09+state.turn*.027;
+  }else if(view===3){
+    // Fixed roadside tripod per section. Pan with the car, then cut to the next tripod.
+    const sector=Math.floor(u/32), shot=sample(track,sector*32-1);
+    const dir=sector%2?1:-1, edge=dir*10.4;
+    anchor={x:shot.x+Math.cos(shot.heading)*edge-Math.sin(shot.heading)*14,
+      y:shot.y,z:shot.z-Math.sin(shot.heading)*edge-Math.cos(shot.heading)*14};
+    const look=sample(track,u+3.1);
+    heading=Math.atan2(look.x-anchor.x+Math.cos(road.heading)*state.x*2.7,
+      look.z-anchor.z-Math.sin(road.heading)*state.x*2.7);
+    height=4.8;back=0;side=0;slope=0;
+    const dist=Math.hypot(road.x-anchor.x,road.z-anchor.z);
+    const aimY=road.y+.7;
+    tilt=Math.atan2(anchor.y+height-aimY,Math.max(9,dist));
+    focal=Math.min(H*1.13,W*.93)*clamp(dist/23,.78,2.0);
+    horizon=H*.49;
+  }
+  const cs=Math.cos(heading),sn=Math.sin(heading),ct=Math.cos(tilt),st=Math.sin(tilt);
   function project(p){
-    const dx=p.x-road.x,dz=p.z-road.z;
+    const dx=p.x-anchor.x,dz=p.z-anchor.z;
     const pos=cs*dz+sn*dx;
-    const depth=pos+camZ;
-    const size=focal/Math.max(.3,depth);
-    const dir=p.heading-heading;
-    const rx=cs*dx-sn*dz-shift,ry=baseHeight+road.y-p.y+slope*pos;
+    const z=pos+back, dir=p.heading-heading;
+    const rx=cs*dx-sn*dz-side,ry=height+anchor.y-p.y+slope*pos;
+    const depth=ct*z+st*ry;
+    const size=focal/Math.max(.32,depth);
     const cos=Math.cos(dir),sin=Math.sin(dir);
     const at=(lane,h=0)=>{
-      const x=lane*HALF_ROAD,k=focal/Math.max(.3,depth-x*sin);
-      return [W*.5+k*(rx+x*cos),horizon+k*(ry-h)];
+      const x=lane*HALF_ROAD, zz=z-x*sin, yy=ry-h;
+      const k=focal/Math.max(.32,ct*zz+st*yy);
+      return [W*.5+k*(rx+x*cos),horizon+k*(ct*yy-st*zz)];
     };
     return {depth,size,dir,at,center:at(0),focal};
   }
@@ -101,6 +125,7 @@ export class Renderer {
     };
     const terrain=gradient(g,0,H*.38,0,H*.5,stage===0?'#62bfdd':s.ground,verge,stage===0?'#0c8abf':s.ground);
     g.fillStyle=terrain;
+    if(!visible.length){g.fillRect(0,H*.48,W,H*.52);return;}
     const edge=visible.at(-1).center[1];
     g.fillRect(-W*.1,edge,W*1.2,H);
     if(stage===0){
@@ -169,7 +194,7 @@ export class Renderer {
         const lake=stage===0&&d===-1;
         if(!lake){
           const h=hash(i+stage+d*11);
-          if((i+d*7)%29===0)put(art.houses[(i+stage)%3],d*(2.44+h*1.5),6+h*5);
+          if((i+d*7)%29===0)put(art.houses[((i+stage)%3+3)%3],d*(2.44+h*1.5),6+h*5);
           const interval=[6,11,7,5][stage];
           if((i+d*2)%interval===0){
             const tree=stage===3?2:(h>.57?1:0);
@@ -199,7 +224,7 @@ export class Renderer {
           roadStrip(g,p,q,lane-.034,lane+.034,'#fff3d4',h,h);
           if(i%7===0)roadStrip(g,p,q,lane-.05,lane+.05,'#f35239',h+.025,h+.025);
         }
-        if(i%11===0&&i%140<63)put(art.flags[(i+stage)%3],d*1.285,4.2,d===1);
+        if(i%11===0&&i%140<63)put(art.flags[((i+stage)%3+3)%3],d*1.285,4.2,d===1);
         if(i%7===0&&p.curve*d<-.56)put(art.arrow,d*1.275,4.18,d===1);
       }
       if(i===22||i===track.length||i>0&&i%460===0&&i<track.length-120){
@@ -212,9 +237,8 @@ export class Renderer {
       }
       while(next<actors.length&&actors[next].distance/SEGMENT>=i){
         const other=actors[next++];
-        if(other.distance<state.distance&&Math.abs(other.x-state.x)<.31)continue;
         const pt=cam.project(sample(track,other.distance/SEGMENT));
-        if(pt.depth<4)continue;
+        if(pt.depth<2.8)continue;
         const distance=other.distance/SEGMENT;
         const jumpT=clamp((distance%460-125)/31,0,1);
         const ramp=track[Math.floor(distance/460)*460+125]?.item;
@@ -223,7 +247,7 @@ export class Renderer {
         if(x< -pt.size*2||x>W+pt.size*2)continue;
         oval(g,x,y+pt.size*(air+.075),pt.size*1.4,pt.size*.59,'#140f295e');
         drawCar(g,{x,y,depth:pt.depth,focal:pt.focal,car:other.car,angle:pt.dir,turn:other.turn||0,
-          speed:other.speed,spin:other.distance*.022,clock,ghost:other.online});
+          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online});
         if(pt.depth<36&&pt.depth>9){
           const color=CARS[other.car].color;
           const h=pt.size*2.35;
@@ -241,9 +265,9 @@ export class Renderer {
     const f=pt.size;
     const rough=Math.abs(state.x)>1;
     const motion=state.speed/6800;
-    const smoke=state.drifting||rough||settings.weather===1;
+    const smoke=state.drifting||state.skid>0||rough||settings.weather===1;
     const bob=Math.sin(state.distance*.007)*motion*(rough?.045:.012);
-    const y=base-(state.jump+bob)*f;
+    const y=base-(state.jump+bob)*f+state.settle*.10*f;
     if(!state.air&&motion>.25&&smoke){
       for(const d of [-1,1])for(let i=0;i<18;i++){
         const t=(clock*2.1+i/18)%1;
@@ -259,15 +283,28 @@ export class Renderer {
     g.globalAlpha=1-state.jump*.19;oval(g,0,0,f*1.9,f*1.9,sh);g.restore();
     if(settings.weather===1)oval(g,x,base+.67*f,f*1.8,f*.3,CARS[car].color+'44');
     drawCar(g,{x,y,depth:pt.depth,focal:pt.focal,car,turn:state.turn,slide:state.slide,angle:pt.dir,
-      roll:state.turn*.035+state.slide*.045+state.jump*.024,pitch:state.air?(state.air-.57)*.22:0,
-      speed:state.speed,spin:state.distance*.022,brake:settings.brake,boosting:state.boosting,clock});
+      roll:state.turn*.035+state.slide*.066+state.jump*.024,pitch:state.air?(state.air-.57)*.22:-.075*state.settle,
+      speed:state.speed,spin:state.distance*.022,headingImpact:contactView(state),brake:settings.brake,boosting:state.boosting,clock});
+  }
+  dashboard(state,settings){
+    const g=this.ctx,W=this.w,H=this.h,c=CARS[settings.car];
+    const y=H*.79;
+    polygon(g,c.dark,[[0,H*.68],[W*.19,y],[W*.81,y],[W,H*.68],[W,H],[0,H]]);
+    polygon(g,c.color,[[W*.13,H*.84],[W*.34,H*.76],[W*.66,H*.76],[W*.87,H*.84]]);
+    polygon(g,'#101620',[[0,H*.84],[W*.30,H*.82],[W*.70,H*.82],[W,H*.84],[W,H],[0,H]]);
+    const r=Math.min(W*.16,H*.155),cx=W*.50,cy=H*.965;
+    g.save();g.translate(cx,cy);g.rotate(state.turn*.83);
+    g.strokeStyle='#59636d';g.lineWidth=r*.16;g.beginPath();g.arc(0,0,r,0,Math.PI*2);g.stroke();
+    g.strokeStyle='#20262e';g.lineWidth=r*.105;g.stroke();
+    g.beginPath();g.moveTo(-r*.86,-r*.36);g.lineTo(0,0);g.lineTo(r*.86,-r*.36);g.moveTo(0,0);g.lineTo(0,r*.86);g.stroke();
+    oval(g,0,0,r*.27,r*.23,c.dark);g.restore();
   }
   render(state,settings,track,others,clock){
     const g=this.ctx,W=this.w,H=this.h;
     const dt=clamp(clock-this.last,0,.1);this.last=clock;
     this.boost+=((state.boosting?1:0)-this.boost)*(1-Math.exp(-dt*5));
-    const cam=camera(track,state,W,H,this.boost);
-    const start=Math.floor(cam.u)-5;
+    const cam=camera(track,state,W,H,this.boost,settings.view);
+    const start=Math.floor(cam.u)-(settings.view===3?54:settings.view===1?17:5);
     const lines=[];
     for(let i=start;i<=start+125;i++){
       const seg=track[i]||sample(track,i);
@@ -276,7 +313,7 @@ export class Renderer {
     }
     g.save();
     g.translate(W*.5,H*.5);
-    g.rotate((state.turn*.013+state.slide*.016)*state.speed/6800);
+    if(!settings.view)g.rotate((state.turn*.008+state.slide*.014)*state.speed/6800);
     g.translate(-W*.5,-H*.5);
     this.sky(cam,settings.stage,settings.weather);
     this.ground(lines,settings.stage,settings.weather,cam.u,track.length);
@@ -284,8 +321,9 @@ export class Renderer {
     if(settings.weather!==0){
       g.fillStyle=settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
     }
-    this.player(cam,state,track,settings,clock);
+    if(settings.view!==2)this.player(cam,state,track,settings,clock);
     g.restore();
+    if(settings.view===2)this.dashboard(state,settings);
     if(settings.weather===1){
       g.strokeStyle='#e6fbff80';g.lineWidth=1.2;g.beginPath();
       for(let i=0;i<130;i++){

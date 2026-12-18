@@ -4,10 +4,10 @@ import {CARS,clamp} from './data.js';
 // Project the panels, trim and turning wheels through the same perspective
 // camera. Curved panels use projected Bézier control points.
 export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pitch=0,
-  boosting=false,brake=false,speed=0,clock=0,spin=0,ghost=false}){
+  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false}){
   const c=CARS[car], coupe=car===0, mini=car===1, sport=car===2, truck=car===3, retro=car===4, rally=car===5;
   const scale=focal/depth;
-  const yaw=clamp(angle+turn*.16+slide*.45,-.92,.92);
+  const yaw=clamp(angle+turn*.16+slide*.45,-.92,.92)+headingImpact;
   const co=Math.cos(yaw),si=Math.sin(yaw), side=si<0?-1:1;
   const wide=truck?1.08:mini?.89:sport?1.09:1;
   const len=mini?.82:retro?.93:1;
@@ -45,7 +45,7 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
   function rim(cx,cy,cz,rx,ry,fill,stroke,width=.011){
     const [a,b]=P(cx,cy,cz);
     const k=depth/(depth+cz*len*co-cx*wide*si);
-    g.beginPath();g.ellipse(a,b,rx*co*k,ry*k,-si*.24,0,Math.PI*2);
+    g.beginPath();g.ellipse(a,b,Math.abs(rx*co*k),Math.abs(ry*k),-si*.24,0,Math.PI*2);
     g.fillStyle=fill;g.fill();
     if(stroke){g.lineWidth=width;g.strokeStyle=stroke;g.stroke();}
   }
