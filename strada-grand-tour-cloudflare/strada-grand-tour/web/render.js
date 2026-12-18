@@ -36,7 +36,7 @@ function sample(track,u){
   const a=track[i],b=track[i+1];
   return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t),heading:mix(a.heading,b.heading,t)};
 }
-function camera(track,state,W,H,boost,view=0,motion,dt){
+export function camera(track,state,W,H,boost,view=0,motion={},dt=1/60){
   const u=state.distance/SEGMENT;
   const road=sample(track,u);
   const ahead=sample(track,u+10);
@@ -47,8 +47,8 @@ function camera(track,state,W,H,boost,view=0,motion,dt){
   let side=state.x*HALF_ROAD*.92, horizon=H*.396, anchor=road, sector=null;
   if(view===1){
     // A genuinely elevated, downward-looking view rather than a zoomed chase cam.
-    height=21+state.jump*.16;back=17;tilt=.73;horizon=H*.46;
-    focal=Math.min(H*.93,W*1.14);side=state.x*HALF_ROAD*.64;
+    height=23+state.jump*.12;back=14;tilt=.93;horizon=H*.58;
+    focal=Math.min(H*.94,W*1.15);side=state.x*HALF_ROAD*.60;
     heading=mix(road.heading,ahead.heading,.24);
   }else if(view===2){
     height=1.36+state.jump*.8-.08*state.settle;back=.85;horizon=H*.415;
@@ -98,7 +98,7 @@ function camera(track,state,W,H,boost,view=0,motion,dt){
       return [W*.5+k*(rx+x*cos),horizon+k*(ct*yy-st*zz)];
     };
     const edgeDepth=ct*Math.abs(1.24*HALF_ROAD*sin);
-    return {depth,nearDepth:depth-edgeDepth,size,dir,at,center:at(0),focal};
+    return {depth,nearDepth:depth-edgeDepth,size,dir,at,depthAt:lane=>depth-ct*lane*HALF_ROAD*sin,center:at(0),focal};
   }
   return {project,heading,horizon,slope,focal,u};
 }
@@ -152,11 +152,45 @@ export class Renderer {
       g.fillRect(-W*.1,-H*.1,W*1.2,H*.77);
     }
   }
-  ground(lines,stage,weather,cam,end,visibility){
+  overheadTerrain(lines,stage,weather){
+    const g=this.ctx,W=this.w,H=this.h,lake=stage===0;
+    const shades=[
+      ['#538957','#477d4c','#689c60','#80a766'],
+      ['#ad823e','#b89551','#c6a450','#9e783c'],
+      ['#688d4b','#799a50','#8eb165','#587d47'],
+      ['#375e47','#487358','#5e875e','#709261'],
+    ][stage];
+    g.fillStyle=shades[0];g.fillRect(-W*.12,-H*.12,W*1.24,H*1.24);
+    // These parcels are track coordinates, not a screen-space panorama.
+    // The lake, fields and road all move through the very same projection.
+    for(let i=lines.length-6;i>=0;i--){
+      const p=lines[i],q=lines[i+5];
+      if(p.index<0||p.index%5!==0||Math.min(p.depth,q.depth)<2)continue;
+      for(const [a,b] of [[-8.8,-5.7],[-5.7,-3.0],[-3.0,-1.2],[1.2,3.8],[3.8,6.2],[6.2,9.1]]){
+        if(Math.min(p.depthAt(a),p.depthAt(b),q.depthAt(a),q.depthAt(b))<1.6)continue;
+        const key=Math.floor(p.index/15)*13+Math.floor(a)*19+stage;
+        const pick=Math.floor(hash(key)*shades.length);
+        const water=lake&&b<0;
+        const tone=water?['#328c9d','#3996a6','#3a92a4','#3691a2'][pick]:shades[pick];
+        roadStrip(g,p,q,a,b,tone);
+        const lane=a+(b-a)*(.22+.56*hash(key+2));
+        if(water){
+          const width=.22+.55*hash(key+89);
+          roadStrip(g,p,lines[i+1],lane,lane+width,'#a5e8eb36');
+        }else if(stage===1||stage===2){
+          for(let n=1;n<4;n++){
+            const start=mix(a,b,n/4);
+            roadStrip(g,p,q,start,start+.045,stage===1?'#e7cb6b52':'#b4ce7652');
+          }
+        }
+      }
+    }
+  }
+  ground(lines,stage,weather,cam,end,visibility,view){
     const g=this.ctx,W=this.w,H=this.h,s=STAGES[stage],wet=weather===1;
     const road=gradient(g,0,H*.385,0,H*.66,...(wet?['#c8d6e5','#657a97','#45516e','#2f415d']:['#bcb7b3','#827e83','#5c5b67','#454557']));
     const u=cam.u;
-    if(stage===0){
+    if(stage===0&&view!==1){
       const edge=cam.horizon+H*(.10+clamp(cam.slope*.45,-.08,.04));
       const far=lines[visibility.sections[0]+1];
       g.fillStyle=s.ground;g.fillRect(far?.center[0]??W*.5,edge,W*1.3,H);
@@ -226,8 +260,11 @@ export class Renderer {
   }
   scenery(lines,settings,cam,clock,track,others,state,visibility){
     const g=this.ctx,W=this.w,H=this.h,stage=settings.stage,art=this.art;
-    const actors=others.filter(o=>o.distance>state.distance-850&&o.distance<state.distance+19500)
-      .sort((a,b)=>b.distance-a.distance);
+    const overhead=settings.view===1;
+    const actors=others.filter(o=>o.distance>state.distance-(overhead?4250:850)&&o.distance<state.distance+19500);
+    if(overhead)actors.push(state);
+    actors.sort((a,b)=>b.distance-a.distance);
+    let playerDrawn=false;
     const focus=settings.view===3?cam.project(sample(track,cam.u)):null;
     const target=focus?.at(state.x,.95+state.jump);
     let next=0;
@@ -299,6 +336,12 @@ export class Renderer {
       }
       while(next<actors.length&&actors[next].distance/SEGMENT>=i){
         const other=actors[next++];
+        if(other===state){
+          g.globalAlpha=1;
+          this.player(cam,state,track,settings,clock);
+          playerDrawn=true;
+          continue;
+        }
         const pt=cam.project(sample(track,other.distance/SEGMENT));
         if(pt.depth<2.8)continue;
         const distance=other.distance/SEGMENT;
@@ -310,7 +353,7 @@ export class Renderer {
         oval(g,x,y+pt.size*(air+.075),pt.size*1.4,pt.size*.59,'#140f295e');
         drawCar(g,{x,y,depth:pt.depth,focal:pt.focal,car:other.car,angle:pt.dir,turn:other.turn||0,
           speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online});
-        if(pt.depth<36&&pt.depth>9){
+        if(!overhead&&pt.depth<36&&pt.depth>9){
           const color=CARS[other.car].color;
           const h=pt.size*2.35;
           polygon(g,'#112038',[ [x-10,y-h-10],[x+10,y-h-10],[x,y-h+1] ]);
@@ -320,6 +363,31 @@ export class Renderer {
       if(Number.isFinite(limit))g.restore();
     }
     g.globalAlpha=1;
+    if(overhead&&!playerDrawn)this.player(cam,state,track,settings,clock);
+  }
+  overheadRaceMarkers(cam,state,track,settings,others){
+    const g=this.ctx,W=this.w,H=this.h;
+    const own=cam.project(sample(track,cam.u));
+    const [x,y]=own.at(state.x,.42);
+    // One high-contrast marker identifies the player even in a tight pack.
+    const tip=y+Math.max(14,own.size*.62);
+    polygon(g,'#0b192c',[[x,tip-6],[x-11,tip+10],[x+11,tip+10]]);
+    polygon(g,'#ffde5c',[[x,tip-3],[x-8,tip+8],[x+8,tip+8]]);
+    const pack=others.filter(o=>Math.abs(o.distance-state.distance)<6800)
+      .sort((a,b)=>Math.abs(a.distance-state.distance)-Math.abs(b.distance-state.distance));
+    const used=[[x,tip]];
+    g.textAlign='center';g.textBaseline='middle';g.font='800 10px Arial,sans-serif';
+    for(const o of pack){
+      const p=cam.project(sample(track,o.distance/SEGMENT));
+      if(p.depth<4)continue;
+      const [rx,ry]=p.at(o.x,2.4+(o.jump||0));
+      if(rx<14||rx>W-14||ry<86||ry>H-85||used.some(([a,b])=>Math.abs(a-rx)<25&&Math.abs(b-ry)<16))continue;
+      used.push([rx,ry]);
+      const car=CARS[o.car];
+      g.fillStyle='#10213bdc';g.fillRect(rx-11,ry-8,22,15);
+      g.fillStyle=car.color;g.fillRect(rx-11,ry-8,3,15);
+      g.fillStyle='#fff';g.fillText(car.no,rx+1,ry);
+    }
   }
   player(cam,state,track,settings,clock){
     const g=this.ctx,car=settings.car;
@@ -381,13 +449,15 @@ export class Renderer {
     if(!settings.view&&!reduce)g.rotate((state.turn*.008+state.slide*.014)*state.speed/6800);
     g.translate(-W*.5,-H*.5);
     const visibility=roadVisibility(lines,settings.view,H);
-    this.sky(cam,settings.stage,settings.weather);
-    this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility);
+    if(settings.view===1)this.overheadTerrain(lines,settings.stage,settings.weather);
+    else this.sky(cam,settings.stage,settings.weather);
+    this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility,settings.view);
     this.scenery(lines,settings,cam,clock,track,others,state,visibility);
     if(settings.weather!==0){
       g.fillStyle=settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
     }
-    if(settings.view!==2)this.player(cam,state,track,settings,clock);
+    if(settings.view===1)this.overheadRaceMarkers(cam,state,track,settings,others);
+    else if(settings.view!==2)this.player(cam,state,track,settings,clock);
     g.restore();
     if(settings.view===2)this.dashboard(state,settings);
     if(settings.weather===1){
