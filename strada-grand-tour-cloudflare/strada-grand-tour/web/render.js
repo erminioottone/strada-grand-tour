@@ -134,7 +134,7 @@ export class Renderer {
       g.drawImage(p,1,fh*stage+1,p.width-2,fh-2,(W-size)*.5-shift,bottom-h,size,h+1);
     }
     const s=STAGES[stage];
-    g.fillStyle=stage===0?'#229cca':s.ground;
+    g.fillStyle=weather===3?'#acbfca':stage===0?'#229cca':s.ground;
     g.fillRect(-W*.1,bottom,W*1.2,H);
     if(weather===2){
       g.save();g.globalCompositeOperation='multiply';
@@ -147,14 +147,14 @@ export class Renderer {
       g.fillStyle=sun;g.fillRect(-W*.1,-H*.1,W*1.2,H*.7);
       g.restore();
     }
-    if(weather===1){
-      g.fillStyle=gradient(g,0,0,0,H*.5,'#253950e8','#839aafd6','#d1dfe384');
+    if(weather===1||weather===3){
+      g.fillStyle=weather===3?gradient(g,0,0,0,H*.55,'#8ba3bde8','#b5cadaf0','#dce9eff5'):gradient(g,0,0,0,H*.5,'#253950e8','#839aafd6','#d1dfe384');
       g.fillRect(-W*.1,-H*.1,W*1.2,H*.77);
     }
   }
   overheadTerrain(lines,stage,weather){
     const g=this.ctx,W=this.w,H=this.h,lake=stage===0;
-    const shades=[
+    const shades=weather===3?['#c4d2d7','#d6e0e3','#adbfc9','#edf3f4']:[
       ['#538957','#477d4c','#689c60','#80a766'],
       ['#ad823e','#b89551','#c6a450','#9e783c'],
       ['#688d4b','#799a50','#8eb165','#587d47'],
@@ -171,7 +171,7 @@ export class Renderer {
         const key=Math.floor(p.index/15)*13+Math.floor(a)*19+stage;
         const pick=Math.floor(hash(key)*shades.length);
         const water=lake&&b<0;
-        const tone=water?['#328c9d','#3996a6','#3a92a4','#3691a2'][pick]:shades[pick];
+        const tone=water&&weather!==3?['#328c9d','#3996a6','#3a92a4','#3691a2'][pick]:shades[pick];
         roadStrip(g,p,q,a,b,tone);
         const lane=a+(b-a)*(.22+.56*hash(key+2));
         if(water){
@@ -187,8 +187,8 @@ export class Renderer {
     }
   }
   ground(lines,stage,weather,cam,end,visibility,view){
-    const g=this.ctx,W=this.w,H=this.h,s=STAGES[stage],wet=weather===1;
-    const road=gradient(g,0,H*.385,0,H*.66,...(wet?['#c8d6e5','#657a97','#45516e','#2f415d']:['#bcb7b3','#827e83','#5c5b67','#454557']));
+    const g=this.ctx,W=this.w,H=this.h,s=STAGES[stage],wet=weather===1,snow=weather===3;
+    const road=gradient(g,0,H*.385,0,H*.66,...(snow?['#cbd2d6','#a5b1bd','#7a8998','#607084']:wet?['#c8d6e5','#657a97','#45516e','#2f415d']:['#bcb7b3','#827e83','#5c5b67','#454557']));
     const u=cam.u;
     if(stage===0&&view!==1){
       const edge=cam.horizon+H*(.10+clamp(cam.slope*.45,-.08,.04));
@@ -222,8 +222,8 @@ export class Renderer {
     for(const group of groups){
       const limit=visibility.clips[group[0]];
       if(Number.isFinite(limit))clipTo(limit);
-      band(group,stage===0?-1.31:-3.2,3.8,s.ground);
-      band(group,-1.23,1.23,'#d7bd93');
+      band(group,stage===0?-1.31:-3.2,3.8,snow?'#c6d6de':s.ground);
+      band(group,-1.23,1.23,snow?'#edf4f6':'#d7bd93');
       band(group,-1.124,1.124,'#fffae5');
       band(group,-.985,.985,road);
       for(const n of group){
@@ -259,7 +259,7 @@ export class Renderer {
     }
   }
   scenery(lines,settings,cam,clock,track,others,state,visibility){
-    const g=this.ctx,W=this.w,H=this.h,stage=settings.stage,art=this.art;
+    const g=this.ctx,W=this.w,H=this.h,stage=STAGES[settings.stage].art??settings.stage,art=this.art;
     const overhead=settings.view===1;
     const actors=others.filter(o=>o.distance>state.distance-(overhead?4250:850)&&o.distance<state.distance+19500);
     if(overhead)actors.push(state);
@@ -343,17 +343,20 @@ export class Renderer {
           continue;
         }
         const pt=cam.project(sample(track,other.distance/SEGMENT));
-        if(pt.depth<2.8)continue;
+        const depth=other.oncoming?pt.depthAt(other.x):pt.depth;
+        if(depth<2.8)continue;
         const distance=other.distance/SEGMENT;
         const jumpT=clamp((distance%460-125)/31,0,1);
         const ramp=track[Math.floor(distance/460)*460+125]?.item;
-        const air=other.jump??(ramp&&Math.abs(other.x-ramp.x)<.355?4*jumpT*(1-jumpT)*2.65:0);
-        const [x,y]=pt.at(other.x,air);
-        if(x< -pt.size*2||x>W+pt.size*2)continue;
-        oval(g,x,y+pt.size*(air+.075),pt.size*1.4,pt.size*.59,'#140f295e');
-        drawCar(g,{x,y,depth:pt.depth,focal:pt.focal,car:other.car,angle:pt.dir,turn:other.turn||0,
-          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online});
-        if(!overhead&&pt.depth<36&&pt.depth>9){
+        const air=other.oncoming?0:other.jump??(ramp&&Math.abs(other.x-ramp.x)<.355?4*jumpT*(1-jumpT)*2.65:0);
+        const [x,y]=pt.at(other.x,air), size=pt.focal/depth;
+        const cockpitTraffic=other.oncoming&&settings.view===2;
+        if(x< -size*2||x>W+size*2||(cockpitTraffic&&(y< -size*2.7||y>H+size*2.7)))continue;
+        const cockpitRay=cockpitTraffic?{x:(x-W*.5)/pt.focal,y:(y-cam.horizon)/pt.focal}:null;
+        oval(g,x,y+size*(air+.075),size*1.4,size*.59,'#140f295e');
+        drawCar(g,{x,y,depth,focal:pt.focal,car:other.car,angle:pt.dir+(other.oncoming?Math.PI:0),turn:other.turn||0,
+          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online,civilian:other.oncoming,cockpitRay});
+        if(!overhead&&!other.oncoming&&pt.depth<36&&pt.depth>9){
           const color=CARS[other.car].color;
           const h=pt.size*2.35;
           polygon(g,'#112038',[ [x-10,y-h-10],[x+10,y-h-10],[x,y-h+1] ]);
@@ -386,7 +389,7 @@ export class Renderer {
       const car=CARS[o.car];
       g.fillStyle='#10213bdc';g.fillRect(rx-11,ry-8,22,15);
       g.fillStyle=car.color;g.fillRect(rx-11,ry-8,3,15);
-      g.fillStyle='#fff';g.fillText(car.no,rx+1,ry);
+      g.fillStyle='#fff';g.fillText(o.oncoming?'!':car.no,rx+1,ry);
     }
   }
   player(cam,state,track,settings,clock){
@@ -449,12 +452,13 @@ export class Renderer {
     if(!settings.view&&!reduce)g.rotate((state.turn*.008+state.slide*.014)*state.speed/6800);
     g.translate(-W*.5,-H*.5);
     const visibility=roadVisibility(lines,settings.view,H);
-    if(settings.view===1)this.overheadTerrain(lines,settings.stage,settings.weather);
-    else this.sky(cam,settings.stage,settings.weather);
+    const scenery=STAGES[settings.stage].art??settings.stage;
+    if(settings.view===1)this.overheadTerrain(lines,scenery,settings.weather);
+    else this.sky(cam,scenery,settings.weather);
     this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility,settings.view);
     this.scenery(lines,settings,cam,clock,track,others,state,visibility);
     if(settings.weather!==0){
-      g.fillStyle=settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
+      g.fillStyle=settings.weather===3?'#dcebf044':settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
     }
     if(settings.view===1)this.overheadRaceMarkers(cam,state,track,settings,others);
     else if(settings.view!==2)this.player(cam,state,track,settings,clock);
@@ -467,6 +471,16 @@ export class Renderer {
         g.moveTo(x,y);g.lineTo(x+(x-W*.5)*state.speed/170000,y+17);
       }
       g.stroke();
+    }
+    if(settings.weather===3&&!reduce){
+      g.fillStyle='#f7fcffcc';g.beginPath();
+      for(let i=0;i<85;i++){
+        const x=(hash(i)*W+clock*(12+hash(i+81)*32))%W;
+        const y=(hash(i+131)*H+clock*(19+hash(i+215)*29))%H;
+        const radius=.8+hash(i+45)*1.6;
+        g.moveTo(x+radius,y);g.arc(x,y,radius,0,Math.PI*2);
+      }
+      g.fill();
     }
     if(!reduce&&(this.boost>.035||state.drafting)){
       g.save();g.translate(W*.5,H*.43);g.lineCap='round';

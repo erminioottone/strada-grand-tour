@@ -21,6 +21,8 @@ for(const {name,...layout} of layouts)test('all car, stage, weather, difficulty,
       for(const stage of STAGES.keys())for(const weather of WEATHER.keys())
       for(const difficulty of DIFFICULTIES.keys())for(const mode of MODES.keys())
       for(const car of CARS.keys()){
+        // Friends retains its existing shared course/conditions.
+        if(mode===2&&(stage>=4||weather>=3))continue;
         const settings={stage,weather,difficulty,mode,car};
         const track=tracks[stage];
         // Sweep across gentle straights, tight bends, crests and descents,
@@ -55,7 +57,7 @@ for(const {name,...layout} of layouts)test('all car, stage, weather, difficulty,
       }
       return {checked,width:renderer.w,height:renderer.h};
     },!!layout.hasTouch);
-    expect(result).toEqual({checked:3456,...layout.viewport});
+    expect(result).toEqual({checked:5184,...layout.viewport});
   }finally{await context.close();}
 });
 
@@ -83,4 +85,40 @@ test('overhead race moves projected scenery instead of drawing the fixed panoram
   finally{await page.keyboard.up('w');}
   expect(await page.evaluate(()=>window.panoramaDraws)).toBe(before.sky);
   expect(errors).toEqual([]);
+});
+
+test('all six traffic bodies remain visible through a close cockpit pass on desktop and phone',async ({browser,baseURL})=>{
+  for(const {name,...layout} of layouts){
+    const context=await browser.newContext(layout);
+    try{
+      const page=await context.newPage();
+      await page.goto(baseURL);
+      const scores=await page.evaluate(async()=>{
+        const [{Renderer},{SEGMENT,buildTrack,startDriver}]=await Promise.all([import('/render.js'),import('/data.js')]);
+        const canvas=document.createElement('canvas'), panorama=new Image();
+        panorama.src='/media/italia.webp';await panorama.decode();
+        const renderer=new Renderer(canvas,panorama), track=buildTrack(0);
+        const state={...startDriver(-.29),distance:74*SEGMENT,speed:3600};
+        const settings={view:2,stage:0,car:0,weather:0};
+        const frame=others=>{
+          renderer.resetMotion();renderer.render(state,settings,track,others,1);
+          return renderer.ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        };
+        const empty=frame([]), out=[];
+        for(let car=0;car<6;car++)for(const gap of [470,840,1800]){
+          const pixels=frame([{car,oncoming:true,x:-.53,distance:state.distance+gap,speed:2550}]);
+          let changed=0;
+          for(let i=0;i<empty.length;i+=4){
+            if(Math.abs(empty[i]-pixels[i])+Math.abs(empty[i+1]-pixels[i+1])+Math.abs(empty[i+2]-pixels[i+2])>30)changed++;
+          }
+          out.push({car,gap,changed,share:changed/(canvas.width*canvas.height)});
+        }
+        return out;
+      });
+      for(const row of scores){
+        expect(row.changed,name+' '+JSON.stringify(row)).toBeGreaterThan(55);
+        expect(row.share,name+' '+JSON.stringify(row)).toBeLessThan(.40);
+      }
+    }finally{await context.close();}
+  }
 });

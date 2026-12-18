@@ -11,7 +11,7 @@ import worker from '../worker/index.js';
 const config={car:0,stage:0,difficulty:0,weather:0};
 const track=buildTrack(0);
 
-test('All 72 combinations of Explorer driver, stage and weather finish unaided',()=>{
+test('All 120 combinations of Explorer driver, stage and weather finish unaided',()=>{
   assert.equal(CARS.length,6);
   assert.equal(new Set(CARS.map(c=>c.no)).size,CARS.length);
   for(const [stage,s] of STAGES.entries()){

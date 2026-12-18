@@ -42,7 +42,12 @@ function radar(g,track,u,others,state,settings,x,y){
     const j=a.distance/SEGMENT;
     if(j<u||j>u+156)continue;
     const [cx,cy]=point(Math.floor(j));
-    oval(g,cx,cy,6,6,'#16223a');oval(g,cx,cy,4.5,4.5,CARS[a.car].color);
+    if(a.oncoming){
+      polygon(g,'#14223a',[[cx-7,cy-5],[cx+7,cy-5],[cx,cy+8]]);
+      polygon(g,'#ff9348',[[cx-5,cy-3],[cx+5,cy-3],[cx,cy+5]]);
+    }else{
+      oval(g,cx,cy,6,6,'#16223a');oval(g,cx,cy,4.5,4.5,CARS[a.car].color);
+    }
   }
   polygon(g,'#13223c',[[x,y-14],[x-11,y+12],[x,y+8],[x+11,y+12]]);
   polygon(g,'#ffd437',[[x,y-9],[x-7,y+9],[x,y+5],[x+7,y+9]]);
@@ -51,7 +56,8 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
   const zoom=Math.min(Math.max(W/1280,H/770),H/520,W/700);
   const w=W/zoom,h=H/zoom,compact=w<930,touch=display.touch;
   g.save();g.scale(zoom,zoom);
-  const pos=1+others.filter(o=>o.distance>s.distance).length;
+  const racers=others.filter(o=>!o.oncoming);
+  const pos=1+racers.filter(o=>o.distance>s.distance).length;
   const car=settings.car;
   const u=s.distance/SEGMENT,progress=u/track.length;
   const speed=Math.round(s.speed/6800*190);
@@ -59,9 +65,9 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
   g.save();g.beginPath();g.arc(61,56,30,0,Math.PI*2);g.clip();
   portrait(g,crew,car,31,26,60);g.restore();
   g.beginPath();g.arc(61,56,30,0,Math.PI*2);g.lineWidth=3;g.strokeStyle='#ffdc43';g.stroke();
-  if(others.length){
+  if(racers.length){
     label(g,pos,104,53,56,'#ffdc43');
-    label(g,'/ '+(others.length+1),136,60,compact?22:30,'#f8f8ec');
+    label(g,'/ '+(racers.length+1),136,60,compact?22:30,'#f8f8ec');
   }else label(g,settings.mode===0?'SOLO':'DUO',105,55,29);
   tile(g,24,96,95,37,'#0b1730da');medal(g,48,114,13);label(g,String(s.stars).padStart(2,'0'),68,113,26);
   const pw=clamp(w*.3,210,432);
@@ -98,6 +104,12 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
   g.shadowColor='#030c2b';g.shadowBlur=5;g.shadowOffsetY=2;
   label(g,message,w/2,by-20,fx?32:22,fx?'#ffeb53':'white','center');
   g.shadowBlur=0;g.shadowOffsetY=0;
+  const hazard=others.some(o=>o.oncoming&&o.distance>s.distance&&o.distance-s.distance<9200);
+  if(hazard){
+    const y=touch?by-101:h-190;
+    tile(g,touch?w/2-83:24,y,166,32,'#522914ec');
+    label(g,'ONCOMING',touch?w/2:103,y+16,20,'#ffe085','center');
+  }
   if(!touch){
     tile(g,w-220,h-98,188,68);
     label(g,speed,w-113,h-66,58,'white','right');

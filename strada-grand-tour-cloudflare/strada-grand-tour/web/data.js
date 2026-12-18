@@ -14,14 +14,15 @@ export const STAGES = [
   {name:'Brescia → Verona',short:'Lake Garda',desc:'Sweep along the lake past sailboats and lemon groves.',segments:1550,curve:.77,hills:6,seed:2,ground:'#83b841',target:82},
   {name:'Verona → Ferrara',short:'Po Valley',desc:'Fly past farmhouses and fields of sunflowers.',segments:1750,curve:.91,hills:4,seed:7,ground:'#dab341',target:92},
   {name:'Rome → Siena',short:'Tuscan Hills',desc:'Link the bends through rolling vineyards.',segments:1900,curve:1.19,hills:12,seed:11,ground:'#96b938',target:103},
-  {name:'Florence → Brescia',short:'Mountain Pass',desc:'Climb the switchbacks and race for the cup.',segments:2100,curve:1.4,hills:17,seed:16,ground:'#58954f',target:118}
+  {name:'Florence → Brescia',short:'Mountain Pass',desc:'Climb the switchbacks and race for the cup.',segments:2100,curve:1.4,hills:17,seed:16,ground:'#58954f',target:118},
+  {name:'Cortina → Falzarego',short:'Dolomite Switchbacks',desc:'A longer alpine climb with linked hairpins and a fast descent.',segments:2720,curve:1.55,hills:24,seed:21,ground:'#5b725c',target:155,art:3,switchbacks:true}
 ];
 export const DIFFICULTIES = [
   {name:'Explorer',help:'Auto gas and steering help. Just steer and boost!',speed:.77,assist:1.9,grip:1.2,auto:true},
   {name:'Touring',help:'Hold gas to go. A little steering help on the bends.',speed:.91,assist:.44,grip:1,auto:false},
   {name:'Racer',help:'Full speed and manual steering. Brake before tight turns.',speed:1,assist:0,grip:.91,auto:false}
 ];
-export const WEATHER = [{name:'Sunshine',icon:'sun',grip:1},{name:'Rain',icon:'rain',grip:.82},{name:'Sunset',icon:'dusk',grip:1}];
+export const WEATHER = [{name:'Sunshine',icon:'sun',grip:1},{name:'Rain',icon:'rain',grip:.82},{name:'Sunset',icon:'dusk',grip:1},{name:'Snow',icon:'snow',grip:.58}];
 export const MODES = ['Time trial','Rivals','Friends','Grand Tour'];
 export const POINTS = [12,9,7,5,3,1];
 export const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
@@ -35,7 +36,9 @@ export function buildTrack(stage){
   let x=0,z=0,heading=0;
   for(let i=0;i<s.segments;i++){
     const envelope=Math.min(1,i/55,(s.segments-i)/80);
-    const curve=(Math.sin((i+s.seed*20)/65)*.78+Math.sin(i/26)*.35)*s.curve*envelope;
+    const wave=Math.sin((i+s.seed*20)/65)*.78+Math.sin(i/26)*.35;
+    const hairpin=s.switchbacks?Math.sin(i/21)*(.21+.26*(.5+.5*Math.sin(i/132))):0;
+    const curve=(wave+hairpin)*s.curve*envelope;
     const y=s.hills*(Math.sin(i/113)+.28*Math.sin(i/44));
     const section=Math.floor(i/230);
     const phase=i%230;
@@ -66,7 +69,7 @@ export function cornerNote(track,distance,speed,weather){
   if(count<7)return null;
   const bend=sum/count, strength=Math.abs(bend);
   if(strength<.53)return null;
-  const brakeAt=6800*Math.sqrt((weather===1?.59:.77)/strength);
+  const brakeAt=6800*Math.sqrt((weather===3?.43:weather===1?.59:.77)/strength);
   return {direction:bend>0?'RIGHT':'LEFT',tight:strength>.91,brake:speed>brakeAt};
 }
 export function startDriver(x=0){
@@ -84,6 +87,7 @@ export function createRivals(car){
 export function stepPhysics(state,input,settings,dt,track,others=[]){
   const d=DIFFICULTIES[settings.difficulty],c=CARS[settings.car],weather=WEATHER[settings.weather];
   const max=6800*d.speed*c.pace;
+  const snow=settings.weather===3;
   const idx=Math.min(track.length-1,Math.floor(state.distance/SEGMENT));
   const curve=track[idx].curve;
   const s={...startDriver(),...state};
@@ -94,7 +98,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const gas=!input.brake&&(input.gas||d.auto);
   const target=clamp(input.steer||0,-1,1);
   const drift=input.drift&&Math.abs(target)>.15&&s.speed>.38*max&&!s.air&&!offroad;
-  const draft=others.some(o=>o.distance>s.distance+380&&o.distance<s.distance+3600&&Math.abs(o.x-s.x)<.26);
+  const draft=others.some(o=>!o.oncoming&&o.distance>s.distance+380&&o.distance<s.distance+3600&&Math.abs(o.x-s.x)<.26);
   const entering=Math.abs(target)>Math.abs(s.turn);
   s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?11.2:13.6)));
   s.settle*=Math.exp(-dt*11);
@@ -106,7 +110,9 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   if(manual&&!s.pad) s.charge=Math.max(0,s.charge-32*dt);
   if(!s.boosting) s.charge=Math.min(100,s.charge+c.charge*dt*((drift?(settings.car===5?42:32):0)+(s.drafting?16:0)));
   const limit=Math.min(d.auto?6800:7300,max*(s.boosting?1.32:s.drafting?1.065:1));
-  let acceleration=(gas?.51:-.17)+(s.boosting?.76:0)-(input.brake?1.15:0)-(drift?.11:0);
+  const brakingGrip=snow?.65:settings.weather===1?.89:1;
+  let acceleration=(gas?(snow?.43:.51):-.17)+(s.boosting?(snow?.64:.76):0)-
+    (input.brake?1.15*brakingGrip:0)-(drift?.11:0);
   if(s.skid>0)acceleration=Math.min(acceleration,s.spinLeft>0?-.21:.10);
   if(s.speed>limit) acceleration=Math.min(acceleration,-.54);
   if(offroad){
@@ -129,9 +135,13 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   // Lifting or a brief brake application gives the front tires more
   // authority. Full throttle in the wet can still push the car wide.
   const weightTransfer=!s.air&&!offroad&&ratio>.34?(input.brake?.115:!gas&&!s.boosting?.058:0):0;
-  const grip=drift?1.17:1-slip*.24+weightTransfer;
+  // On low grip, hard power and a fast steering input share the same tire
+  // capacity. A gentle lift gives turn-in back without instantly stopping a slide.
+  const powerPush=(!d.auto&&gas&&!drift)?(1-weather.grip)*clamp(ratio-.33,0,1)*(snow?.35+Math.abs(s.turn)*.47:.08+Math.abs(s.turn)*.10):0;
+  const grip=(drift?(snow?.99:1.17):1-slip*.24+weightTransfer)-powerPush;
+
   const desired=(steer*grip*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
-  const recovery=s.air?1.5:offroad?4.5:drift?3.7:(9.4+1.6*traction)*(1-.53*slip);
+  const recovery=s.air?1.5:offroad?4.5:drift?3.7:(9.4+1.6*traction)*(1-.53*slip)*(snow?.68:1);
   s.lateral+=(desired-s.lateral)*(1-Math.exp(-dt*recovery));
   if(!s.speed&&!s.air)s.lateral=0;
   s.x=clamp(s.x+(s.lateral+s.bump)*dt,-1.16,1.16);
@@ -164,57 +174,127 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   }
   return s;
 }
-export function updateRivals(ai,state,settings,dt,track){
-  const d=DIFFICULTIES[settings.difficulty];
+const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
+const RIVAL_CLEARANCE=CONTACT_WIDTH+.075;
+const RIVAL_EDGE=.83;
+export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
+  const d=DIFFICULTIES[settings.difficulty], snow=settings.weather===3, wet=settings.weather===1||snow;
   const base=6800*d.speed*CARS[settings.car].pace;
-  for(const [i,a] of ai.entries()){
+  // Everyone makes decisions from the same frame, not from half-updated cars.
+  const snapshot=[state,...ai,...oncoming].filter(car=>!car.finished).map(car=>({
+    source:car,x:car.x,distance:car.distance,speed:car.oncoming?-car.speed:car.speed,lateral:car.lateral||0
+  }));
+  for(const a of ai){
     if(a.finished) continue;
     tickContact(a,dt);
     const k=Math.min(track.length-1,Math.floor(a.distance/SEGMENT));
     const bend=track[k].curve;
-    const surge=Math.sin(state.elapsed*.88+i*1.83);
-    // A small tow for the back of the pack keeps several cars in view.
+    const grid=(a.car-settings.car+CARS.length)%CARS.length-1;
+    const surge=Math.sin(state.elapsed*.88+grid*1.83);
+    // Keep the existing pace range; passing depends on space, not a speed bonus.
     const pull=clamp((state.distance-a.distance)/45000,-.05,.05);
     const challenge=[.014,.021,.024][settings.difficulty];
     const headroom=clamp((7300/base-1)/.14,.28,1);
     const pace=(a.pace-1+challenge)*headroom;
-    const speed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-.035*Math.abs(bend)));
-    a.speed+=(clamp(speed-a.speed,-base*.72,base*.49))*dt*(Math.abs(speed-a.speed)<base*.13?4:1);
-    a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
-    const lane=.48*Math.sin(a.distance/11900+i*2.7)+bend*.17;
+    const freeSpeed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-(snow?.072:.035)*Math.abs(bend)));
+    let targetSpeed=freeSpeed;
+    const lane=.48*Math.sin(a.distance/11900+grid*2.7)+bend*.17;
     let desired=k<34?a.x:lane;
     a.passHold=Math.max(0,(a.passHold||0)-dt);
     if(k>=13&&!a.air&&!a.spinLeft){
-      // Pick a clear side of the nearest blocking car, then hold that lane
-      // for a beat instead of changing direction every time the pack crosses.
-      const nearby=ai.filter(b=>a!==b&&!b.finished&&Math.abs(b.distance-a.distance)<1900);
-      if(!state.finished&&Math.abs(state.distance-a.distance)<1900)nearby.push(state);
-      let blocker=null;
-      for(const b of nearby){
-        const ahead=b.distance-a.distance;
-        if(ahead<0||ahead>1450||Math.abs(b.x-a.x)>.35||b.speed>a.speed+400)continue;
-        if(!blocker||ahead<blocker.distance-a.distance)blocker=b;
+      const traffic=snapshot.filter(b=>b.source!==a&&Math.abs(b.distance-a.distance)<3600);
+      const lead=traffic.reduce((best,b)=>{
+        const gap=b.distance-a.distance;
+        const closing=Math.max(0,a.speed-b.speed,freeSpeed-b.speed);
+        const look=clamp(820+closing*(wet?1.40:1.16),1000,3100);
+        if(b.source.oncoming||gap<=0||gap>look||b.speed>=Math.max(a.speed,freeSpeed)-90||
+          Math.abs(b.x-a.x)>RIVAL_CLEARANCE+.03)return best;
+        return !best||gap<best.distance-a.distance?b:best;
+      },null);
+      const planned=a.passTarget==null?null:traffic.find(b=>
+        !b.source.oncoming&&(b.source===state?-1:b.source.car)===a.passTarget);
+      if(!planned||planned.distance-a.distance<-(wet?850:740)||
+        planned.distance-a.distance>3000){
+        a.passTarget=null;a.passHold=0;
       }
-      if(!a.passHold&&blocker){
-        const candidates=[clamp(blocker.x-.48,-.80,.80),clamp(blocker.x+.48,-.80,.80)];
-        const score=x=>{
-          let clearance=2;
-          for(const b of nearby){
-            const slack=Math.abs(b.distance-a.distance)/2450;
-            clearance=Math.min(clearance,Math.abs(b.x-x)+slack*.37);
+      const clear=(x,exclude)=>{
+        for(const b of traffic){
+          if(b===exclude)continue;
+          const gap=b.distance-a.distance, rel=b.speed-a.speed;
+          // Check both the lane entry and the space left as it closes.
+          for(const t of [0,.45,.9]){
+            const nextGap=gap+rel*t;
+            if(nextGap<-(wet?790:680)||nextGap>(wet?1030:890))continue;
+            const bx=clamp(b.x+b.lateral*Math.min(t,.42),-1.16,1.16);
+            const ax=a.x+(x-a.x)*Math.min(1,t/.75);
+            if(Math.abs(bx-x)<RIVAL_CLEARANCE||Math.abs(bx-ax)<RIVAL_CLEARANCE)return false;
           }
-          return clearance-Math.abs(x-a.x)*.18;
-        };
-        candidates.sort((x,y)=>score(y)-score(x));
-        if(Math.abs(candidates[0]-blocker.x)>.34){
-          a.passLane=candidates[0];a.passHold=.82;
+        }
+        return true;
+      };
+      if(a.passHold&&planned){
+        // Abort into a follow only before drawing level. Once alongside, keep
+        // the lane and leave space rather than swerving across the other car.
+        if(planned.distance-a.distance>950&&!clear(a.passLane,planned)){
+          a.passTarget=null;a.passHold=0;
+        }else{
+          desired=a.passLane;
+          if(planned.distance-a.distance<850)a.passHold=Math.max(a.passHold,dt+.03);
         }
       }
-      if(a.passHold)desired=a.passLane;
+      if(!a.passHold&&lead){
+        const ahead=lead.distance-a.distance;
+        const options=[lead.x-.51,lead.x+.51].map(x=>clamp(x,-RIVAL_EDGE,RIVAL_EDGE));
+        const score=x=>Math.abs(x-a.x)+Math.abs(x-lane)*.22;
+        const open=options.sort((x,y)=>score(x)-score(y)).find(x=>
+          Math.abs(x-lead.x)>RIVAL_CLEARANCE&&clear(x,lead));
+        if(open!==undefined&&ahead>CONTACT_LENGTH+45){
+          a.passTarget=lead.source===state?-1:lead.source.car;
+          a.passLane=open;a.passHold=1.35;
+          desired=open;
+        }
+      }
+      if(lead&&Math.abs(lead.x-a.x)<RIVAL_CLEARANCE){
+        const ahead=lead.distance-a.distance;
+        // Lift early when changing lanes, and tuck in at a safe gap when blocked.
+        // On wet roads the cushion is longer and the closing rate is lower.
+        const cushion=snow?1010:wet?830:710;
+        const gapSpeed=lead.speed+(ahead-cushion)*(wet?.70:.86);
+        targetSpeed=Math.min(targetSpeed,Math.max(0,gapSpeed));
+      }
+      const approaching=traffic.find(b=>b.source.oncoming&&b.distance-a.distance> -650&&
+        b.distance-a.distance<Math.max(800,(a.speed-b.speed)*.88));
+      if(approaching){
+        desired=Math.max(desired,.37);
+        if(approaching.distance-a.distance>0&&Math.abs(a.x-approaching.x)<.31){
+          targetSpeed=Math.min(targetSpeed,base*.69);
+        }
+      }
+      const alongside=traffic.filter(b=>Math.abs(b.distance-a.distance)<(wet?800:705));
+      if(alongside.length){
+        // Do not cross a car already beside us to return to the racing line.
+        // Use the nearest available space when boxed between two cars.
+        const choices=[clamp(desired,-RIVAL_EDGE,RIVAL_EDGE),clamp(a.x,-RIVAL_EDGE,RIVAL_EDGE)];
+        for(const b of alongside)for(const side of [-1,1]){
+          choices.push(clamp(b.x+side*RIVAL_CLEARANCE,-RIVAL_EDGE,RIVAL_EDGE));
+        }
+        const cost=x=>Math.abs(x-desired)+alongside.reduce((n,b)=>{
+          const separation=Math.abs(b.x-x);
+          const crosses=(b.x-a.x)*(b.x-x)<0;
+          return n+(crosses?4:0)+Math.max(0,RIVAL_CLEARANCE-separation)*9;
+        },0);
+        desired=choices.reduce((best,x)=>cost(x)<cost(best)?x:best);
+      }
+    }else{
+      a.passHold=0;a.passTarget=null;
     }
-    const wanted=clamp((desired-a.x)*2.45,-1,1);
+    const change=targetSpeed-a.speed;
+    const brake=targetSpeed<freeSpeed?(wet?1.05:1.28):.72;
+    a.speed+=clamp(change,-base*brake,base*.49)*Math.min(1,dt*(targetSpeed<freeSpeed?4:Math.abs(change)<base*.13?4:1));
+    a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
+    const wanted=clamp((desired-a.x)*(a.passHold?3.5:2.45),-1,1);
     a.turn=(a.turn||0)+(wanted-(a.turn||0))*(1-Math.exp(-dt*5));
-    const rate=a.turn*.72*Math.min(1,a.speed/(base*.7));
+    const rate=a.turn*(a.passHold?(wet?.81:.97):.72)*Math.min(1,a.speed/(base*.7));
     a.lateral=(a.lateral||0)+(rate-(a.lateral||0))*(1-Math.exp(-dt*6));
     const projected=a.x+(a.lateral*(a.spinLeft>0?.23:1)+a.bump)*dt;
     // Rivals stay on the racing line normally, but an impact can send them onto the verge.
@@ -233,7 +313,6 @@ export function updateRivals(ai,state,settings,dt,track){
     if(a.distance===track.length*SEGMENT){a.finished=true;a.time=state.elapsed;}
   }
 }
-const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
 const mass=car=>[1,.89,1.03,1.24,.94,1.01][car.car]??1;
 const smoothContact=t=>t*t*(3-2*t);
 export function contactView(car){
@@ -267,7 +346,8 @@ function resumeCrash(s){
 }
 function recoverCrash(s,input,d,dt,track,others){
   s.elapsed+=dt;s.drifting=false;s.drafting=false;s.boosting=false;s.pad=0;
-  if(s.crash==='settling'){
+  const traffic=s.crash==='traffic';
+  if(s.crash==='settling'||traffic){
     s.crashWait=Math.max(0,s.crashWait-dt);
     s.speed=Math.max(0,s.speed-dt*8700);
     s.lateral*=Math.exp(-dt*5.2);
@@ -276,6 +356,26 @@ function recoverCrash(s,input,d,dt,track,others){
     const air=Math.max(0,s.air-dt), u=air/1.13;
     s.air=air;s.jump=4*u*(1-u)*2.65;
     s.itemsThrough=Math.max(s.itemsThrough||0,Math.floor(s.distance/SEGMENT));
+    if(traffic){
+      s.recoveryHold+=dt;
+      if(s.crashWait>0)return s;
+      const lanes=[.53,.76,.30,.05];
+      const margin=x=>others.reduce((best,o)=>{
+        if(o.finished)return best;
+        const lead=o.distance-s.distance;
+        const relative=(o.oncoming?-o.speed:o.speed)-1150;
+        const t=relative===0?0:clamp(-lead/relative,0,.32);
+        const separation=Math.hypot((lead+relative*t)/650,(o.x-x)/.43);
+        return Math.min(best,separation);
+      },Infinity);
+      const safe=lanes.find(x=>margin(x)>1);
+      // Give a tight pack a moment to move, without ever waiting on the
+      // steering input or keeping the player stuck behind stopped traffic.
+      if(safe===undefined&&s.recoveryHold<1.6)return s;
+      s.x=safe??lanes.reduce((best,x)=>margin(x)>margin(best)?x:best);
+      s.speed=1150;s.air=0;s.jump=0;
+      return resumeCrash(s);
+    }
     if(s.crashWait>0||s.air>0)return s;
     s.crash=d.auto?'auto':'steer';
     s.speed=0;s.turn=0;s.slide=0;s.lateral=0;s.bump=0;s.impactYaw=0;s.spinLeft=0;
@@ -315,13 +415,52 @@ function recoverCrash(s,input,d,dt,track,others){
 export function resolveContacts(player,rivals,contacts,finish,weather=0){
   const cars=[player,...rivals];
   let hit=0;
+  const liveTraffic=new Set(rivals.filter(c=>c.oncoming).map(c=>String(c.trafficId)));
+  for(const key of contacts){
+    if(key.includes(':traffic:')&&!liveTraffic.has(key.split(':traffic:')[1]))contacts.delete(key);
+  }
   for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){
-    const a=cars[i],b=cars[j],id=i+':'+j;
+    const a=cars[i],b=cars[j];
+    if(a.oncoming)continue;
+    const id=b.oncoming?i+':traffic:'+b.trafficId:i+':'+j;
     const dx=b.x-a.x,dz=b.distance-a.distance;
     const ax=Math.abs(dx),az=Math.abs(dz);
     const gap=Math.abs((b.jump||0)-(a.jump||0));
     if(a.finished||b.finished||a.rejoinGrace>0||b.rejoinGrace>0||ax>CONTACT_WIDTH*1.12||az>CONTACT_LENGTH*1.08||gap>1.24){contacts.delete(id);continue;}
     if(ax>=CONTACT_WIDTH||az>=CONTACT_LENGTH||gap>1.05)continue;
+    if(b.oncoming){
+      if(a.crash)continue;
+      const dir=dx===0?(a.x>0?1:-1):-Math.sign(dx);
+      if(!contacts.has(id)){
+        contacts.add(id);
+        const speed=a.speed, severity=clamp((speed+b.speed)/8500,.25,1.3);
+        a.speed*=1-.48*severity;
+        b.speed*=1-.33*severity;
+        a.bump=clamp((a.bump||0)+dir*.94*severity,-1.6,1.6);
+        b.bump=clamp((b.bump||0)-dir*.51*severity,-1.6,1.6);
+        a.impactYaw=dir*.41*severity;b.impactYaw=-dir*.27*severity;
+        a.impactPulse=Math.min(1,severity);b.impactPulse=severity*.56;
+        a.skid=Math.max(a.skid||0,.25+severity*(weather===3?.67:.44));
+        const spin=speed>2500&&severity>(weather===3?.68:.85);
+        if(spin){
+          a.spinLeft=1.08;a.spinDir=dir;a.skid=1.08;
+        }
+        if(i===0){
+          if(spin||(severity>.46&&a.speed<1800)){
+            armRecovery(a);
+            a.crash='traffic';a.crashWait=1.10;
+          }
+          hit=Math.max(hit,a.crash||a.spinLeft>0?2:1);
+        }
+      }
+      const push=CONTACT_WIDTH-ax+.005;
+      const before=a.x;
+      a.x=clamp(before+dir*push*.65,-1.16,1.16);
+      const old=b.x;
+      b.x=clamp(old-dir*(push-Math.abs(a.x-before)),-1.16,1.16);
+      b.offset=clamp((b.offset||0)+b.x-old,-.54,.48);
+      continue;
+    }
     const side=ax/CONTACT_WIDTH>=az/CONTACT_LENGTH;
     const sideSign=Math.sign(dx)||((i+j)%2?1:-1);
     const closing=Math.max(0,(a.speed-b.speed)*(Math.sign(dz)||1));
@@ -346,8 +485,8 @@ export function resolveContacts(player,rivals,contacts,finish,weather=0){
           car.speed=speed*(1-Math.min(.23,force*.135));
           car.impactYaw=sign*(.08+force*.47)*(1+Math.abs(off)*.20);
           car.impactPulse=Math.max(car.impactPulse||0,clamp(force*.8,0,1));
-          car.skid=Math.max(car.skid||0,force>.24?.15+force*.39:0);
-          if(force>(weather===1?.92:1.04)&&speed>3800&&!car.spinLeft){
+          car.skid=Math.max(car.skid||0,force>.24?.15+force*(weather===3?.59:.39):0);
+          if(force>(weather===3?.79:weather===1?.92:1.04)&&speed>3800&&!car.spinLeft){
             car.spinLeft=1.08;car.spinDir=sign;car.skid=1.08;
             car.speed*=.68;
           }
