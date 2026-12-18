@@ -74,7 +74,7 @@ test('standard gamepad maps triggers, stick, D-pad and face buttons with a neutr
   assert.equal(gamepadInput({...pad,mapping:''}),null);
 });
 
-test('gas, brake precedence and steering work across all 216 car/track/weather/difficulty combinations',()=>{
+test('gas, brake precedence and steering work across all 360 car/track/weather/difficulty combinations',()=>{
   let checked=0;
   for(const stage of STAGES.keys()){
     const track=buildTrack(stage);
@@ -95,5 +95,5 @@ test('gas, brake precedence and steering work across all 216 car/track/weather/d
       checked++;
     }
   }
-  assert.equal(checked,216);
+  assert.equal(checked,360);
 });

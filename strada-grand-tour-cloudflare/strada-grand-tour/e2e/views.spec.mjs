@@ -21,6 +21,8 @@ for(const {name,...layout} of layouts)test('all car, stage, weather, difficulty,
       for(const stage of STAGES.keys())for(const weather of WEATHER.keys())
       for(const difficulty of DIFFICULTIES.keys())for(const mode of MODES.keys())
       for(const car of CARS.keys()){
+        // Friends retains its existing shared course/conditions.
+        if(mode===2&&(stage>=4||weather>=3))continue;
         const settings={stage,weather,difficulty,mode,car};
         const track=tracks[stage];
         // Sweep across gentle straights, tight bends, crests and descents,
@@ -55,7 +57,7 @@ for(const {name,...layout} of layouts)test('all car, stage, weather, difficulty,
       }
       return {checked,width:renderer.w,height:renderer.h};
     },!!layout.hasTouch);
-    expect(result).toEqual({checked:3456,...layout.viewport});
+    expect(result).toEqual({checked:5184,...layout.viewport});
   }finally{await context.close();}
 });
 

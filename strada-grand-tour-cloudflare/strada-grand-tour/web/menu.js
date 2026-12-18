@@ -48,6 +48,8 @@ function icon(g,kind,x,y,r,col){
   }else if(kind==='rain'){
     g.beginPath();g.arc(0,0,14,Math.PI,Math.PI*2);g.stroke();
     line([[-14,0],[14,0]]);line([[0,0],[0,11],[-3,14],[-7,11]]);
+  }else if(kind==='snow'){
+    for(let i=0;i<6;i++){g.rotate(Math.PI/3);line([[0,0],[0,13]]);line([[-3,8],[0,11],[3,8]]);}
   }else if(kind==='dusk'){
     line([[-15,5],[15,5]]);line([[-10,11],[10,11]]);
     g.beginPath();g.arc(0,5,9,Math.PI,Math.PI*2);g.stroke();
@@ -173,7 +175,7 @@ export function drawMenu(g,W,H,art,settings,ui={}){
     }else if(i===1){
       if(panorama?.width){
         g.save();g.beginPath();g.roundRect(cx-30,cy-23,60,46,8);g.clip();
-        panoramaCrop(g,panorama,settings.stage,cx-30,cy-23,60,46);g.restore();
+        panoramaCrop(g,panorama,s.art??settings.stage,cx-30,cy-23,60,46);g.restore();
       }
     }else icon(g,i===2?'race':'gear',cx,cy,21,'#61e4df');
     const tx=cx+(small?41:46);

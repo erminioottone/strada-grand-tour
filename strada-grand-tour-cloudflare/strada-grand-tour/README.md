@@ -72,6 +72,12 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
 
 ## Driving the bends
 
+- **Dolomite Switchbacks** is the longest course, with linked hairpins and a fast descent.
+- Choose **Snow** for longer braking distances and less grip under power.
+  **Oncoming traffic** is optional in quick races; orange triangles on the
+  desktop radar and a warning on both desktop and touch mark approaching cars.
+  Friends retains its original four courses and three weather settings.
+
 - Cycle Chase, Overhead and Cockpit with **C**. TV is reserved for post-race
   highlights: jumps, clean passes, major impacts and the finish. Skip to your
   results at any time, or choose **Watch TV highlights** to see them again.

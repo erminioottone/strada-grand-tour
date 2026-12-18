@@ -11,6 +11,7 @@ async function instrumentRace(page){
       const test=window.stradaTest??={};
       test.state={stage:r.opts.stage,weather:r.opts.weather,mode:r.opts.mode,
         difficulty:r.opts.difficulty,count:r.count,time:r.clock,distance:r.state.distance,
+        oncoming:r.roadCars?.map(c=>({id:c.trafficId,distance:c.distance}))||[],
         spinning:r.state.spinLeft>0,crash:r.state.crash??null,speed:r.state.speed,x:r.state.x};
       if(test.finishOnce&&r.count<=0){
         test.finishOnce=false;
@@ -20,6 +21,10 @@ async function instrumentRace(page){
         test.jumpOnce=false;
         Object.assign(r.state,{x:0,distance:124*SEGMENT+190,speed:4600,turn:0,slide:0,lateral:0,air:0,jump:0});
         for(let i=0;i<r.ai.length;i++)r.ai[i].distance=29000+i*900;
+      }
+      if(test.trafficAt&&r.count<=0){
+        Object.assign(r.state,{x:.46,distance:test.trafficAt,speed:4600});
+        test.trafficAt=0;
       }
       if(test.dropFrame){test.dropFrame=false;throw new Error('Test renderer failure');}
       if(test.crashOnce&&r.count<=0){
@@ -213,4 +218,30 @@ test('reduced motion goes straight to results with optional TV highlights',async
   await page.getByRole('button',{name:'Watch TV highlights'}).click();
   await expect(page.locator('#replayTitle')).toHaveText('Finish line');
   await expect(page.getByRole('dialog')).toBeVisible({timeout:8000});
+});
+
+test('selecting Dolomite snow and traffic spawns an oncoming car without affecting the race controls',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  await instrumentRace(page);
+  await page.goto('/');
+  await page.locator('#setupBtn').click();
+  await page.getByRole('button',{name:'Cortina → Falzarego'}).click();
+  await page.locator('#weatherOptions').getByRole('button',{name:'Snow'}).click();
+  await page.locator('#trafficOptions').getByRole('button',{name:'On',exact:true}).click();
+  await page.locator('#modeOptions').getByRole('button',{name:'Time trial'}).click();
+  await page.locator('#difficultyOptions').getByRole('button',{name:'Touring'}).click();
+  await page.locator('#driveSetup').click();
+  const state=()=>page.evaluate(()=>window.stradaTest?.state);
+  await expect.poll(state).toMatchObject({stage:4,weather:3,mode:0,difficulty:1,oncoming:[]});
+  await page.evaluate(()=>{window.stradaTest.trafficAt=19400;});
+  await expect.poll(async()=> (await state()).oncoming.length).toBe(1);
+  const before=await state();
+  await page.keyboard.down('w');
+  try{
+    await expect.poll(async()=> (await state()).distance).toBeGreaterThan(before.distance+500);
+    await expect.poll(async()=> (await state()).oncoming[0]?.distance).toBeLessThan(before.oncoming[0].distance);
+  }finally{await page.keyboard.up('w');}
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  expect(errors).toEqual([]);
 });

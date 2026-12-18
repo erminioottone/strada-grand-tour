@@ -4,8 +4,10 @@ import {CARS,clamp} from './data.js';
 // Project the panels, trim and turning wheels through the same perspective
 // camera. Curved panels use projected Bézier control points.
 export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pitch=0,
-  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false}){
-  const c=CARS[car], coupe=car===0, mini=car===1, sport=car===2, truck=car===3, retro=car===4, rally=car===5;
+  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false,civilian=false}){
+  const roadPaint=['#9bb2bf','#afbba1','#b7a89d','#8397aa','#936d63','#aab0b9'];
+  const c=civilian?{color:roadPaint[car],dark:'#354350',accent:roadPaint[car]}:CARS[car];
+  const coupe=car===0, mini=car===1, sport=car===2, truck=car===3, retro=car===4, rally=car===5;
   const scale=focal/depth;
   const yaw=angle+clamp(turn*.16+slide*.45,-.62,.62)+headingImpact;
   const co=Math.cos(yaw),si=Math.sin(yaw), side=si<0?-1:1, sideOn=Math.abs(si)>.075;
@@ -93,10 +95,12 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
     for(const z of [-1.17,1.17]){
       path(null,[P(a*1.065,.36,z-.42),[...P(a*1.065,.89/high,z-.35),...P(a*1.065,.89/high,z+.37),...P(a*1.065,.37,z+.43)]],truck?rubber:c.color,.044);
     }
+    if(!civilian){
     const p=P(a*1.018,.63,-.01);
     g.save();g.translate(...p);g.rotate(-.16*a);g.scale(Math.max(.12,Math.abs(si)),1);
     g.fillStyle='#fffbec';g.beginPath();g.arc(0,0,.222,0,Math.PI*2);g.fill();
     g.scale(.01,.01);g.fillStyle='#13182d';g.font='900 23px Arial';g.textAlign='center';g.fillText(c.no,0,8);g.restore();
+    }
   }
   // Cabin, wing mirrors and chrome roofline.
   const roof=mini?1.58:retro?1.55:truck?1.49:1.45;
@@ -112,15 +116,15 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
   path(retro||mini?c.accent:c.color,[P(-.72,roof-.09,top),P(-.63,roof-.035,.65),
     [...P(0,roof+.05,.88),...P(.63,roof-.035,.65)],P(.72,roof-.09,top),
     [...P(0,roof+.1,top),...P(-.72,roof-.09,top)]],'#ffffffa6',.018);
-  const stripes=coupe?[[-.29,-.055],[.055,.29]]:sport?[[-.49,-.29],[.29,.49]]:rally?[[.18,.39]]:[];
+  const stripes=civilian?[]:coupe?[[-.29,-.055],[.055,.29]]:sport?[[-.49,-.29],[.29,.49]]:rally?[[.18,.39]]:[];
   for(const [u,v] of stripes) panel(u,roof+.016,top,v,roof+.01,.73,c.accent);
-  if(truck) {
+  if(truck&&!civilian) {
     for(let i=-1;i<2;i++)rim(i*.39,roof+.14,.45,.154,.135,'#202535','#b6c4cd',.028);
     panel(-.77,roof+.02,.44,.77,roof+.07,.44,rubber);
   }
   // An original number roundel keeps each driver's identity readable from
   // overhead without putting a face on the rear-facing glass.
-  if(scale>=12){
+  if(scale>=12&&!civilian){
     const R=(u,w)=>P(u,roof+.028,w);
     const center=.28, rx=.29, rz=.29;
     path('#fff3d4',Array.from({length:16},(_,i)=>{
@@ -203,14 +207,14 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
     }
     panel(-.29,.388,Z-.02,.29,.585,Z-.02,'#12182c','#8395a9',.013);
     const [tx,ty]=P(0,.485,Z-.023);
-    if(scale>17){
+    if(scale>17&&!civilian){
       g.save();g.translate(tx,ty);g.rotate(-si*.3);g.scale(.01*co,.01);
       g.fillStyle='#ffedb9';g.font='19px Grid, Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';
       g.fillText(c.name.toUpperCase(),0,0,52);g.restore();
     }
     rim(0,.69,Z,.076,.073,chrome,'#374055');
     rim(0,.69,Z,.057,.055,c.dark);
-    if(coupe||sport||rally){
+    if(!civilian&&(coupe||sport||rally)){
       const wh=coupe?1.075:sport?1.365:1.54;
       for(const s of [-1,1])panel(.64*s,.88,-1.52,.73*s,wh,-1.694,rubber);
       panel(-1.055,wh,-1.74,1.055,wh+.085,-1.74,rubber);
@@ -242,6 +246,9 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
       path(c.dark,headlight(0,0),'#1c344b',.021);
       path('#f9efcb',headlight(.029,.035),'#c4ebee',.015);
     }
+    if(civilian){
+      path('#263540',[N(-.42,.39),N(.42,.39),N(.34,.24),N(-.34,.24)],'#9daab2',.016);
+    }else{
     const half=mini?.44:sport?.34:.41;
     path('#162035',[N(-half,.41),[...N(0,.35),...N(half,.45)],
       [...N(half*.56,.24-smile*.58),...N(-half*.5,.25-smile*.58),...N(-half,.41)]],c.dark,.018);
@@ -264,6 +271,7 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
         path(null,[W(mid-.22,top+.045),[...W(mid,top+.19),...W(mid+.21,top+.015)]],
           c.dark,sport?.051:.040);
       }
+    }
     }
     g.restore();
   }

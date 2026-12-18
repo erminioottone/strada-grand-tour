@@ -3,7 +3,7 @@ export const REPLAY_LABELS={jump:'Big jump',pass:'Clean overtake',crash:'Race in
 const WEIGHT={pass:1,jump:2,crash:3};
 const fields=['x','distance','speed','jump','turn','slide','air','settle','skid','impactYaw','impactPulse','spinLeft','spinDir','lateral'];
 function copy(car){
-  const shot={car:car.car,boosting:!!car.boosting,drafting:!!car.drafting,drifting:!!car.drifting};
+  const shot={car:car.car,oncoming:car.oncoming,trafficId:car.trafficId,boosting:!!car.boosting,drafting:!!car.drafting,drifting:!!car.drifting};
   for(const key of fields)shot[key]=car[key]||0;
   return shot;
 }
@@ -75,7 +75,8 @@ export function replayFrame(frames,time){
   const a=frames[next-1],b=frames[next];
   const t=(time-a.time)/(b.time-a.time);
   const cars=b.cars.map((car,i)=>{
-    const from=a.cars[i]?.car===car.car?a.cars[i]:a.cars.find(other=>other.car===car.car);
+    const match=other=>other?.car===car.car&&other.oncoming===car.oncoming&&other.trafficId===car.trafficId;
+    const from=match(a.cars[i])?a.cars[i]:a.cars.find(match);
     return from?blend(from,car,t):car;
   });
   return {time,state:blend(a.state,b.state,t),cars};

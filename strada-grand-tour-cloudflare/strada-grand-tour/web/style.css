@@ -157,3 +157,6 @@ legend{font-size:20px;margin-bottom:7px;color:var(--muted)}
 #replay small{display:block;color:#ffe061;font:700 11px/1.35 Arial,sans-serif;letter-spacing:.08em}
 #replay strong{display:block;margin-top:3px;font:700 clamp(19px,4vw,27px)/1.15 Arial,sans-serif}
 #skipReplay{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(15px,env(safe-area-inset-bottom));width:auto;min-height:44px;pointer-events:auto;background:#071831ed}
+/* The fifth route is a full-width scenic variant on narrow screens. */
+#stageOptions .route:last-child{grid-column:span 2}
+@media(min-width:730px){#stageOptions{grid-template-columns:repeat(5,minmax(0,1fr))}#stageOptions .route:last-child{grid-column:auto}#stageOptions .route strong{font-size:clamp(15px,2.4vw,25px)}}
