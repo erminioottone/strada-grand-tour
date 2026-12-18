@@ -327,6 +327,7 @@ function roomChanged(current){
 function layout(){
   if(!race){home();return;}
   renderer.resize();
+  race.pauseBottom=$('pauseBtn').getBoundingClientRect().bottom;
   $('touch').hidden=!touch();
   $('race').classList.toggle('touch-race',touch());
 }
@@ -336,7 +337,7 @@ function startRace(opts){
   hide();keys.reset();cancelAnimationFrame(frameId);
   $('garage').hidden=true;$('race').hidden=false;
   $('gameCanvas').focus({preventScroll:true});
-  $('pauseBtn').innerHTML=room?'<span class="pause-icon" aria-hidden="true">×</span> Leave':'<span class="pause-icon" aria-hidden="true">Ⅱ</span> Pause';
+  $('pauseBtn').innerHTML=room?'<span class="pause-icon" aria-hidden="true">×</span> Leave':'<span class="pause-icon pause-bars" aria-hidden="true"></span> Pause';
   $('pauseBtn').setAttribute('aria-label',room?'Leave friend race':'Pause race');
   const rivals=opts.mode===1||opts.mode===3;
   const ai=rivals?createRivals(opts.car):[];
@@ -481,7 +482,7 @@ function runFrame(now,r){
   const message=room?.closed?(room.closeReason==='left'?'Your friend left. Finish this run!':'Online room ended. Finish this run locally!'):room?.offline?'Connection lost. Reconnecting…':
     waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Explorer · Auto gas on':touch()?'Hold GAS to go':'Hold W / ↑ to accelerate'):
     recoveryHint||(r.clock<r.noticeUntil?r.notice:'');
-  const display={touch:touch(),notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',
+  const display={touch:touch(),pauseBottom:r.pauseBottom,notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',
     bend:!waiting&&!recovery&&r.count<-.65?cornerNote(r.track,r.state.distance,r.state.speed,r.opts.weather):null,
     countdown:waiting?String(tick):r.count>-.65?'VIA!':''};
   const others=room?remote:r.ai;

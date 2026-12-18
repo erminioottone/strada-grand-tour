@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SEGMENT,cornerNote,startDriver,stepPhysics,resolveContacts} from '../web/data.js';
+import {CARS,STAGES,WEATHER,DIFFICULTIES,SEGMENT,buildTrack,cornerNote,startDriver,stepPhysics,resolveContacts} from '../web/data.js';
 import {gamepadInput} from '../web/controls.js';
 
 test('pace notes show sustained turns early and recommend earlier braking on wet roads',()=>{
@@ -72,4 +72,28 @@ test('standard gamepad maps triggers, stick, D-pad and face buttons with a neutr
   assert.ok(active.gas&&active.brake&&active.boost&&active.drift);
   pad.buttons[15]={pressed:true};assert.equal(gamepadInput(pad).steer,1);
   assert.equal(gamepadInput({...pad,mapping:''}),null);
+});
+
+test('gas, brake precedence and steering work across all 216 car/track/weather/difficulty combinations',()=>{
+  let checked=0;
+  for(const stage of STAGES.keys()){
+    const track=buildTrack(stage);
+    const bend=track.findIndex((s,i)=>i>100&&Math.abs(s.curve)>.60);
+    assert.ok(bend>=0);
+    for(const car of CARS.keys())for(const weather of WEATHER.keys())for(const difficulty of DIFFICULTIES.keys()){
+      const settings={car,stage,weather,difficulty};
+      const ready={...startDriver(),distance:bend*SEGMENT,speed:3900,charge:100};
+      const drive=input=>{
+        let s=ready;
+        for(let i=0;i<10;i++)s=stepPhysics(s,input,settings,1/60,track);
+        return s;
+      };
+      const gas=drive({gas:true}),brake=drive({gas:true,brake:true,boost:true});
+      const label=JSON.stringify(settings);
+      assert.ok(gas.speed>ready.speed&&brake.speed<ready.speed&&!brake.boosting,label);
+      assert.ok(drive({steer:-1}).x<drive({steer:1}).x,label);
+      checked++;
+    }
+  }
+  assert.equal(checked,216);
 });

@@ -72,8 +72,9 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
   g.fillStyle='#06132c';g.fillRect(left+5,57,pw-10,8);
   g.fillStyle='#28dece';g.fillRect(left+5,57,(pw-10)*progress,8);
   oval(g,left+5+(pw-10)*progress,61,6,6,'#ffffff');
-  tile(g,w-compactWidth(compact),22,compact?129:161,54);
-  label(g,formatTime(s.elapsed),w-(compact?147:168),48,compact?30:37,'white','center');
+  const timerY=Math.max(22,((display.pauseBottom||0)+5)/zoom);
+  tile(g,w-compactWidth(compact),timerY,compact?129:161,54);
+  label(g,formatTime(s.elapsed),w-(compact?147:168),timerY+26,compact?30:37,'white','center');
   const boostWidth=touch?Math.min(219,w*.26):Math.min(300,w*.31);
   const bx=(w-boostWidth)*.5,by=h-(touch?53:64);
   tile(g,bx-16,by-4,boostWidth+32,38);

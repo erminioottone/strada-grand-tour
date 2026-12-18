@@ -18,6 +18,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px so
 #pauseBtn,#closeModal{position:absolute;border-radius:50%;border:1px solid #b9d1ef99;background:#0a1c39eb;width:clamp(38px,4vw,55px);aspect-ratio:1;display:grid;place-items:center;line-height:1;font-size:23px;font-weight:bold}
 #pauseBtn{position:fixed;right:max(9px,1.55vw,env(safe-area-inset-right));top:max(8px,min(1.8vw,4vh),env(safe-area-inset-top));z-index:4;width:auto;min-width:78px;min-height:44px;aspect-ratio:auto;padding:0 10px;display:flex;justify-content:center;align-items:center;gap:6px;border-radius:12px;background:#071831ee;color:#fff4c2;font:800 12px Arial,sans-serif;touch-action:manipulation}
 #pauseBtn .pause-icon{font-size:17px}
+#pauseBtn .pause-bars{display:block;width:9px;height:12px;border:solid currentColor;border-width:0 3px}
 #pauseBtn:focus-visible{outline:2px solid #fff;outline-offset:3px}
 #rotateOverlay{display:none}
 #touch{--unit:min(1vw,1.95vh);position:fixed;inset:0;pointer-events:none}

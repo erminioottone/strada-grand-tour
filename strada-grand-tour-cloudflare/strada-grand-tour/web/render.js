@@ -196,6 +196,8 @@ export class Renderer {
     const g=this.ctx,W=this.w,H=this.h,stage=settings.stage,art=this.art;
     const actors=others.filter(o=>o.distance>state.distance-850&&o.distance<state.distance+19500)
       .sort((a,b)=>b.distance-a.distance);
+    const focus=settings.view===3?cam.project(sample(track,cam.u)):null;
+    const target=focus?.at(state.x,.95+state.jump);
     let next=0;
     for(let j=lines.length-2;j>=0;j--){
       const p=lines[j],i=p.index,m=p.size;
@@ -204,6 +206,13 @@ export class Renderer {
       const put=(img,lane,height,mirror=false)=>{
         const [x,y]=p.at(lane),h=m*height,w=h*img.width/img.height;
         if(x+w*.5<0||x-w*.5>W||y<0||y-h>H)return;
+        if(focus&&p.depth<focus.depth){
+          // A tripod can sit right next to a tree or sign. Don't let a
+          // foreground billboard fill the shot or cover the car it tracks.
+          const clearance=Math.max(24,W*.105);
+          if(h>H*.84||(x+w*.5>target[0]-clearance&&x-w*.5<target[0]+clearance&&
+            y>target[1]-H*.11&&y-h<target[1]+H*.10))return;
+        }
         if(mirror){g.save();g.translate(x,y);g.scale(-1,1);g.drawImage(img,-w/2,-h,w,h);g.restore();}
         else g.drawImage(img,x-w/2,y-h,w,h);
       };
