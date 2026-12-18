@@ -350,8 +350,9 @@ export class Renderer {
         const ramp=track[Math.floor(distance/460)*460+125]?.item;
         const air=other.oncoming?0:other.jump??(ramp&&Math.abs(other.x-ramp.x)<.355?4*jumpT*(1-jumpT)*2.65:0);
         const [x,y]=pt.at(other.x,air), size=pt.focal/depth;
-        if(x< -size*2||x>W+size*2||y<-size*2||y>H+size)continue;
-        const cockpitRay=other.oncoming&&settings.view===2?{x:(x-W*.5)/pt.focal,y:(y-cam.horizon)/pt.focal}:null;
+        const cockpitTraffic=other.oncoming&&settings.view===2;
+        if(x< -size*2||x>W+size*2||(cockpitTraffic&&(y< -size*2.7||y>H+size*2.7)))continue;
+        const cockpitRay=cockpitTraffic?{x:(x-W*.5)/pt.focal,y:(y-cam.horizon)/pt.focal}:null;
         oval(g,x,y+size*(air+.075),size*1.4,size*.59,'#140f295e');
         drawCar(g,{x,y,depth,focal:pt.focal,car:other.car,angle:pt.dir+(other.oncoming?Math.PI:0),turn:other.turn||0,
           speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online,civilian:other.oncoming,cockpitRay});
