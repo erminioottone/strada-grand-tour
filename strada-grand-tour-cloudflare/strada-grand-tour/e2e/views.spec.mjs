@@ -15,7 +15,7 @@ for(const {name,...layout} of layouts)test('all car, stage, weather, difficulty,
       const [{CARS,STAGES,WEATHER,DIFFICULTIES,MODES,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,resolveContacts,cornerNote},{Renderer},{drawHUD}]=await Promise.all([
         import('/data.js'),import('/render.js'),import('/hud.js')
       ]);
-      const panorama=new Image();panorama.src='/media/tour.webp';await panorama.decode();
+      const panorama=new Image();panorama.src='/media/italia.webp';await panorama.decode();
       const renderer=new Renderer(document.createElement('canvas'),panorama);
       const tracks=STAGES.map((_,i)=>buildTrack(i));let checked=0;
       for(const stage of STAGES.keys())for(const weather of WEATHER.keys())
@@ -65,7 +65,7 @@ test('overhead race moves projected scenery instead of drawing the fixed panoram
     const draw=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(source,...args){
       if(this.canvas.id==='gameCanvas'){
-        if(source?.src?.includes('/media/tour.webp'))window.panoramaDraws++;
+        if(source?.src?.includes('/media/italia.webp'))window.panoramaDraws++;
         if(source instanceof HTMLCanvasElement)window.sceneryDraws++;
       }
       return draw.call(this,source,...args);
