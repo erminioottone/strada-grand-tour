@@ -78,3 +78,17 @@ test('blocked lanes do not strand a driver after a traffic crash',()=>{
   assert.ok(s.elapsed>=15.58&&s.elapsed<=16);
   assert.ok(s.rejoinGrace>0);
 });
+
+test('cockpit traffic uses a single camera origin for close glancing angles',async()=>{
+  const {cockpitCarPoint}=await import('../web/cars.js');
+  const focal=620;
+  for(const depth of [2.8,4,9,38])for(const offset of [-.79,.22,.71]){
+    const ray={x:offset,y:.28};
+    for(const z of [-2,-1,.3,1.9]){
+      const [x,y]=cockpitCarPoint(.65,-1.2,z,depth,ray);
+      const scale=focal/depth;
+      assert.ok(Math.abs((x*scale+ray.x*focal)-focal*(ray.x*depth+.65)/(depth+z))<1e-8);
+      assert.ok(Math.abs((y*scale+ray.y*focal)-focal*(ray.y*depth-1.2)/(depth+z))<1e-8);
+    }
+  }
+});

@@ -3,10 +3,19 @@ import {CARS,clamp} from './data.js';
 // Local car coordinates in metres, +z forward, axle centres at ±1.17.
 // Project the panels, trim and turning wheels through the same perspective
 // camera. Curved panels use projected Bézier control points.
+export function cockpitCarPoint(x,y,z,depth,ray){
+  const k=depth/Math.max(.35,depth+z);
+  // Project around the actual camera origin, not around the car's own
+  // screen center. This matters when an oncoming car is close and off-axis.
+  return [(x-ray.x*z)*k,(y-ray.y*z)*k];
+}
+const roadPaint=[
+  ['#5a9daf','#1c5368'],['#dcac55','#79521f'],['#8988b7','#45426d'],
+  ['#be755b','#6d433b'],['#81a992','#345944'],['#809bc4','#3b5178']
+];
 export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pitch=0,
-  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false,civilian=false}){
-  const roadPaint=['#9bb2bf','#afbba1','#b7a89d','#8397aa','#936d63','#aab0b9'];
-  const c=civilian?{color:roadPaint[car],dark:'#354350',accent:roadPaint[car]}:CARS[car];
+  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false,civilian=false,cockpitRay=null}){
+  const c=civilian?{color:roadPaint[car][0],dark:roadPaint[car][1],accent:'#e5eef0'}:CARS[car];
   const coupe=car===0, mini=car===1, sport=car===2, truck=car===3, retro=car===4, rally=car===5;
   const scale=focal/depth;
   const yaw=angle+clamp(turn*.16+slide*.45,-.62,.62)+headingImpact;
@@ -21,8 +30,10 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
   if(ghost)g.globalAlpha*=.78;
   const P=(u,v,w)=>{
     u*=wide; v*=high; w*=len;
-    const d=w*co-u*si, k=depth/Math.max(.35,depth+d);
-    return [(u*co+w*si)*k,-(v+d*(.346+pitch))*k];
+    const d=w*co-u*si, x=u*co+w*si;
+    if(cockpitRay)return cockpitCarPoint(x,-v,d,depth,cockpitRay);
+    const k=depth/Math.max(.35,depth+d);
+    return [x*k,-(v+d*(.346+pitch))*k];
   };
   function path(fill,pts,stroke,width=.01){
     g.beginPath();
@@ -246,14 +257,18 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
       path(c.dark,headlight(0,0),'#1c344b',.021);
       path('#f9efcb',headlight(.029,.035),'#c4ebee',.015);
     }
-    if(civilian){
-      path('#263540',[N(-.42,.39),N(.42,.39),N(.34,.24),N(-.34,.24)],'#9daab2',.016);
-    }else{
-    const half=mini?.44:sport?.34:.41;
+    const half=civilian?.34:mini?.44:sport?.34:.41;
     path('#162035',[N(-half,.41),[...N(0,.35),...N(half,.45)],
       [...N(half*.56,.24-smile*.58),...N(-half*.5,.25-smile*.58),...N(-half,.41)]],c.dark,.018);
-    if(scale>=18)path('#fff0d3',[N(-half*.76,.397),[...N(0,.358),...N(half*.76,.419)],
+    if(scale>=18&&!civilian)path('#fff0d3',[N(-half*.76,.397),[...N(0,.358),...N(half*.76,.419)],
       [...N(0,.29),...N(-half*.76,.397)]]);
+    if(civilian&&scale>=17){
+      // A silver bumper and distinct white headlamps identify traffic
+      // without changing the race crew's number roundels or liveries.
+      path(null,[N(-.77,.25),[...N(0,.15),...N(.77,.25)]],'#b8cbd3',.023);
+      const wash=[W(-.69,.55),W(-.54,.9),W(-.30,1),W(-.62,.31)];
+      path('#bbebff50',wash);
+    }
     if(scale>=10&&facing>.30){
       const look=clamp(turn*.05+slide*.038,-.069,.069);
       const shape=(mx,my,rx,ry)=>Array.from({length:14},(_,i)=>{
@@ -271,7 +286,6 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
         path(null,[W(mid-.22,top+.045),[...W(mid,top+.19),...W(mid+.21,top+.015)]],
           c.dark,sport?.051:.040);
       }
-    }
     }
     g.restore();
   }

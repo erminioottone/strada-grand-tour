@@ -343,16 +343,18 @@ export class Renderer {
           continue;
         }
         const pt=cam.project(sample(track,other.distance/SEGMENT));
-        if(pt.depth<2.8)continue;
+        const depth=other.oncoming?pt.depthAt(other.x):pt.depth;
+        if(depth<2.8)continue;
         const distance=other.distance/SEGMENT;
         const jumpT=clamp((distance%460-125)/31,0,1);
         const ramp=track[Math.floor(distance/460)*460+125]?.item;
-        const air=other.jump??(ramp&&Math.abs(other.x-ramp.x)<.355?4*jumpT*(1-jumpT)*2.65:0);
-        const [x,y]=pt.at(other.x,air);
-        if(x< -pt.size*2||x>W+pt.size*2)continue;
-        oval(g,x,y+pt.size*(air+.075),pt.size*1.4,pt.size*.59,'#140f295e');
-        drawCar(g,{x,y,depth:pt.depth,focal:pt.focal,car:other.car,angle:pt.dir+(other.oncoming?Math.PI:0),turn:other.turn||0,
-          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online,civilian:other.oncoming});
+        const air=other.oncoming?0:other.jump??(ramp&&Math.abs(other.x-ramp.x)<.355?4*jumpT*(1-jumpT)*2.65:0);
+        const [x,y]=pt.at(other.x,air), size=pt.focal/depth;
+        if(x< -size*2||x>W+size*2||y<-size*2||y>H+size)continue;
+        const cockpitRay=other.oncoming&&settings.view===2?{x:(x-W*.5)/pt.focal,y:(y-cam.horizon)/pt.focal}:null;
+        oval(g,x,y+size*(air+.075),size*1.4,size*.59,'#140f295e');
+        drawCar(g,{x,y,depth,focal:pt.focal,car:other.car,angle:pt.dir+(other.oncoming?Math.PI:0),turn:other.turn||0,
+          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online,civilian:other.oncoming,cockpitRay});
         if(!overhead&&!other.oncoming&&pt.depth<36&&pt.depth>9){
           const color=CARS[other.car].color;
           const h=pt.size*2.35;
