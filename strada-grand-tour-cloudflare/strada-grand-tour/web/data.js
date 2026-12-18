@@ -96,7 +96,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const drift=input.drift&&Math.abs(target)>.15&&s.speed>.38*max&&!s.air&&!offroad;
   const draft=others.some(o=>o.distance>s.distance+380&&o.distance<s.distance+3600&&Math.abs(o.x-s.x)<.26);
   const entering=Math.abs(target)>Math.abs(s.turn);
-  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?9.5:12)));
+  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?11.2:13.6)));
   s.settle*=Math.exp(-dt*11);
   s.drafting=draft&&s.speed>max*.5&&!offroad;
   s.drifting=!!drift;
@@ -119,15 +119,19 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const traction=c.grip*weather.grip*d.grip;
   // Make low-speed corrections useful, soften the first steering input at
   // speed, and keep straight-line steering crisp even in the rain.
-  const steering=s.turn*(.76+.24*Math.abs(s.turn));
-  const steer=steering*Math.min(ratio,1.55)*(2.18-.77*Math.min(ratio,1.55));
-  const outward=curve*ratio*ratio*.60/Math.sqrt(traction);
+  const steering=s.turn*(.89+.11*Math.abs(s.turn));
+  const steeringSpeed=Math.min(ratio,1.55);
+  const steer=steering*steeringSpeed*(2.27-.64*steeringSpeed);
+  const outward=curve*ratio*ratio*.54/Math.sqrt(traction);
   const load=clamp((Math.abs(outward)+Math.abs(steer)*.24)/(.76*traction),0,1.5);
   const slip=clamp((load-.57)*.57,0,.49);
   const alignment=d.assist*s.x*(Math.abs(target)<.1?.8:.11)*Math.min(1,ratio*3);
-  const grip=drift?1.19:1-slip*.38;
+  // Lifting or a brief brake application gives the front tires more
+  // authority. Full throttle in the wet can still push the car wide.
+  const weightTransfer=!s.air&&!offroad&&ratio>.34?(input.brake?.115:!gas&&!s.boosting?.058:0):0;
+  const grip=drift?1.17:1-slip*.24+weightTransfer;
   const desired=(steer*grip*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
-  const recovery=s.air?1.5:offroad?4.5:drift?3.7:(8.4+1.6*traction)*(1-.62*slip);
+  const recovery=s.air?1.5:offroad?4.5:drift?3.7:(9.4+1.6*traction)*(1-.53*slip);
   s.lateral+=(desired-s.lateral)*(1-Math.exp(-dt*recovery));
   if(!s.speed&&!s.air)s.lateral=0;
   s.x=clamp(s.x+(s.lateral+s.bump)*dt,-1.16,1.16);
