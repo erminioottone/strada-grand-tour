@@ -119,6 +119,20 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
     tile(g,w/2-187,90,374,38);
     label(g,display.notice,w/2,109,23,'#fff','center',337);
   }
+  // Keep the next turn visible while driving, but yield the same space to
+  // recovery and connection instructions. Shape and text both carry meaning.
+  const bend=display.bend;
+  if(bend&&(!display.notice||display.speaker!=null)){
+    const y=display.speaker!=null?156:85;
+    const title=(bend.brake?'BRAKE  ':bend.tight?'TIGHT  ':'')+bend.direction;
+    const width=title.length>8?225:188;
+    const x=w/2-width/2, sign=bend.direction==='LEFT'?-1:1;
+    tile(g,x,y,width,34,bend.brake?'#71331ef5':'#0a1c35ec');
+    const cx=x+31,cy=y+17,color=bend.brake?'#ffe174':'#9ef8ed';
+    polygon(g,color,[[cx+sign*11,cy],[cx-sign*2,cy-9],[cx-sign*2,cy-4],
+      [cx-sign*10,cy-4],[cx-sign*10,cy+4],[cx-sign*2,cy+4],[cx-sign*2,cy+9]]);
+    label(g,title,x+53,cy,20,'#fff','left',width-64);
+  }
   if(display.countdown){
     g.shadowColor='#061328b8';g.shadowOffsetY=6;g.shadowBlur=6;
     g.font='110px Grid, sans-serif';g.lineJoin='round';g.textAlign='center';g.textBaseline='middle';

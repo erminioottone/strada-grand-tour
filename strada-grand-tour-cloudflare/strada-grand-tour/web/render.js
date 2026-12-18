@@ -3,6 +3,7 @@ import {drawCar} from './cars.js';
 import {polygon,oval,gradient,hash,environmentArt,drawGate,drawToken} from './art.js';
 
 const mix=(a,b,t)=>a+(b-a)*t;
+const shortestAngle=(to,from)=>Math.atan2(Math.sin(to-from),Math.cos(to-from));
 const roadStrip=(g,p,q,left,right,color,height=0,top=height)=>{
   polygon(g,color,[p.at(left,height),p.at(right,height),q.at(right,top),q.at(left,top)]);
 };
@@ -11,7 +12,7 @@ function sample(track,u){
   const a=track[i],b=track[i+1];
   return {x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z,b.z,t),heading:mix(a.heading,b.heading,t)};
 }
-function camera(track,state,W,H,boost,view=0){
+function camera(track,state,W,H,boost,view=0,motion,dt){
   const u=state.distance/SEGMENT;
   const road=sample(track,u);
   const ahead=sample(track,u+10);
@@ -19,32 +20,45 @@ function camera(track,state,W,H,boost,view=0){
   let slope=(ahead.y-road.y)/(10*METRES), tilt=0;
   let focal=Math.min(H*.975,W*.849)*(1-.105*boost);
   let height=3.12+state.jump*.53+.16*boost, back=8.65+.66*boost;
-  let side=state.x*HALF_ROAD*.92, horizon=H*.396, anchor=road;
+  let side=state.x*HALF_ROAD*.92, horizon=H*.396, anchor=road, sector=null;
   if(view===1){
     // A genuinely elevated, downward-looking view rather than a zoomed chase cam.
-    height=20+state.jump*.19;back=18;tilt=.64;horizon=H*.49;
+    height=21+state.jump*.16;back=17;tilt=.73;horizon=H*.46;
     focal=Math.min(H*.93,W*1.14);side=state.x*HALF_ROAD*.64;
-    heading=mix(road.heading,ahead.heading,.28);
+    heading=mix(road.heading,ahead.heading,.24);
   }else if(view===2){
     height=1.36+state.jump*.8-.08*state.settle;back=.85;horizon=H*.415;
     focal=Math.min(H*.83,W*.83);side=state.x*HALF_ROAD;
     heading=mix(road.heading,ahead.heading,.17)+state.slide*.09+state.turn*.027;
   }else if(view===3){
     // Fixed roadside tripod per section. Pan with the car, then cut to the next tripod.
-    const sector=Math.floor(u/32), shot=sample(track,sector*32-1);
-    const dir=sector%2?1:-1, edge=dir*10.4;
+    sector=Math.floor(u/44);
+    // A bump can move the simulation back slightly. Don't cut to the previous
+    // camera and back again while two cars cross a shot boundary.
+    if(motion.view===view&&sector===motion.sector-1&&u>motion.sector*44-4)sector=motion.sector;
+    const shot=sample(track,Math.max(0,sector*44-1));
+    const dir=sector%2?1:-1, edge=dir*10.8;
     anchor={x:shot.x+Math.cos(shot.heading)*edge-Math.sin(shot.heading)*14,
       y:shot.y,z:shot.z-Math.sin(shot.heading)*edge-Math.cos(shot.heading)*14};
-    const look=sample(track,u+3.1);
+    const look=sample(track,u+.9+state.speed/5200);
     heading=Math.atan2(look.x-anchor.x+Math.cos(road.heading)*state.x*2.7,
       look.z-anchor.z-Math.sin(road.heading)*state.x*2.7);
     height=4.8;back=0;side=0;slope=0;
     const dist=Math.hypot(road.x-anchor.x,road.z-anchor.z);
     const aimY=road.y+.7;
     tilt=Math.atan2(anchor.y+height-aimY,Math.max(9,dist));
-    focal=Math.min(H*1.13,W*.93)*clamp(dist/23,.78,2.0);
+    focal=Math.min(H*1.02,W*.91)*clamp(dist/26,.86,2.35);
     horizon=H*.49;
   }
+  if(motion.view===view&&motion.sector===sector){
+    const t=1-Math.exp(-dt*(view===3?15:view===2?21:15));
+    heading=motion.heading+shortestAngle(heading,motion.heading)*t;
+    height=mix(motion.height,height,t);
+    focal=mix(motion.focal,focal,t);
+    tilt=mix(motion.tilt,tilt,t);
+    side=mix(motion.side,side,t);
+  }
+  Object.assign(motion,{view,sector,heading,height,focal,tilt,side});
   const cs=Math.cos(heading),sn=Math.sin(heading),ct=Math.cos(tilt),st=Math.sin(tilt);
   function project(p){
     const dx=p.x-anchor.x,dz=p.z-anchor.z;
@@ -71,9 +85,12 @@ export class Renderer {
     this.art=environmentArt();
     this.noise=this.ctx.createPattern(this.art.asphalt,'repeat');
     this.panorama=panorama;
-    this.boost=0;this.last=0;this.resize();
+    this.motionPreference=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    this.resetMotion();this.resize();
   }
+  resetMotion(){this.boost=0;this.last=0;this.motion={};}
   resize(){
+    this.motion={};
     this.w=window.innerWidth;this.h=window.innerHeight;
     const d=Math.min(window.devicePixelRatio||1.0,1.65,2050/Math.max(this.w,this.h));
     this.canvas.width=Math.round(this.w*d);this.canvas.height=Math.round(this.h*d);
@@ -303,7 +320,9 @@ export class Renderer {
     const g=this.ctx,W=this.w,H=this.h;
     const dt=clamp(clock-this.last,0,.1);this.last=clock;
     this.boost+=((state.boosting?1:0)-this.boost)*(1-Math.exp(-dt*5));
-    const cam=camera(track,state,W,H,this.boost,settings.view);
+    const reduce=this.motionPreference?.matches;
+    const cam=camera(track,state,W,H,reduce?0:this.boost,settings.view,this.motion,dt);
+    const jolt=reduce||settings.view===3?0:Math.min(W,H)*.005*(state.impactPulse||0);
     const start=Math.floor(cam.u)-(settings.view===3?54:settings.view===1?17:5);
     const lines=[];
     for(let i=start;i<=start+125;i++){
@@ -312,8 +331,8 @@ export class Renderer {
       lines.push({...pt,index:i,item:seg.item,curve:seg.curve||0});
     }
     g.save();
-    g.translate(W*.5,H*.5);
-    if(!settings.view)g.rotate((state.turn*.008+state.slide*.014)*state.speed/6800);
+    g.translate(W*.5+Math.sin(clock*65)*jolt,H*.5+Math.cos(clock*53)*jolt*.6);
+    if(!settings.view&&!reduce)g.rotate((state.turn*.008+state.slide*.014)*state.speed/6800);
     g.translate(-W*.5,-H*.5);
     this.sky(cam,settings.stage,settings.weather);
     this.ground(lines,settings.stage,settings.weather,cam.u,track.length);
@@ -332,7 +351,7 @@ export class Renderer {
       }
       g.stroke();
     }
-    if(this.boost>.035||state.drafting){
+    if(!reduce&&(this.boost>.035||state.drafting)){
       g.save();g.translate(W*.5,H*.43);g.lineCap='round';
       g.globalAlpha=Math.max(this.boost,.15);
       for(let i=0;i<44;i++){
