@@ -164,57 +164,119 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   }
   return s;
 }
+const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
+const RIVAL_CLEARANCE=CONTACT_WIDTH+.075;
+const RIVAL_EDGE=.83;
 export function updateRivals(ai,state,settings,dt,track){
-  const d=DIFFICULTIES[settings.difficulty];
+  const d=DIFFICULTIES[settings.difficulty], wet=settings.weather===1;
   const base=6800*d.speed*CARS[settings.car].pace;
-  for(const [i,a] of ai.entries()){
+  // Everyone makes decisions from the same frame, not from half-updated cars.
+  const snapshot=[state,...ai].filter(car=>!car.finished).map(car=>({
+    source:car,x:car.x,distance:car.distance,speed:car.speed,lateral:car.lateral||0
+  }));
+  for(const a of ai){
     if(a.finished) continue;
     tickContact(a,dt);
     const k=Math.min(track.length-1,Math.floor(a.distance/SEGMENT));
     const bend=track[k].curve;
-    const surge=Math.sin(state.elapsed*.88+i*1.83);
-    // A small tow for the back of the pack keeps several cars in view.
+    const grid=(a.car-settings.car+CARS.length)%CARS.length-1;
+    const surge=Math.sin(state.elapsed*.88+grid*1.83);
+    // Keep the existing pace range; passing depends on space, not a speed bonus.
     const pull=clamp((state.distance-a.distance)/45000,-.05,.05);
     const challenge=[.014,.021,.024][settings.difficulty];
     const headroom=clamp((7300/base-1)/.14,.28,1);
     const pace=(a.pace-1+challenge)*headroom;
-    const speed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-.035*Math.abs(bend)));
-    a.speed+=(clamp(speed-a.speed,-base*.72,base*.49))*dt*(Math.abs(speed-a.speed)<base*.13?4:1);
-    a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
-    const lane=.48*Math.sin(a.distance/11900+i*2.7)+bend*.17;
+    const freeSpeed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-.035*Math.abs(bend)));
+    let targetSpeed=freeSpeed;
+    const lane=.48*Math.sin(a.distance/11900+grid*2.7)+bend*.17;
     let desired=k<34?a.x:lane;
     a.passHold=Math.max(0,(a.passHold||0)-dt);
     if(k>=13&&!a.air&&!a.spinLeft){
-      // Pick a clear side of the nearest blocking car, then hold that lane
-      // for a beat instead of changing direction every time the pack crosses.
-      const nearby=ai.filter(b=>a!==b&&!b.finished&&Math.abs(b.distance-a.distance)<1900);
-      if(!state.finished&&Math.abs(state.distance-a.distance)<1900)nearby.push(state);
-      let blocker=null;
-      for(const b of nearby){
-        const ahead=b.distance-a.distance;
-        if(ahead<0||ahead>1450||Math.abs(b.x-a.x)>.35||b.speed>a.speed+400)continue;
-        if(!blocker||ahead<blocker.distance-a.distance)blocker=b;
+      const traffic=snapshot.filter(b=>b.source!==a&&Math.abs(b.distance-a.distance)<3600);
+      const lead=traffic.reduce((best,b)=>{
+        const gap=b.distance-a.distance;
+        const closing=Math.max(0,a.speed-b.speed,freeSpeed-b.speed);
+        const look=clamp(820+closing*(wet?1.40:1.16),1000,3100);
+        if(gap<=0||gap>look||b.speed>=Math.max(a.speed,freeSpeed)-90||
+          Math.abs(b.x-a.x)>RIVAL_CLEARANCE+.03)return best;
+        return !best||gap<best.distance-a.distance?b:best;
+      },null);
+      const planned=a.passTarget==null?null:traffic.find(b=>
+        (b.source===state?-1:b.source.car)===a.passTarget);
+      if(!planned||planned.distance-a.distance<-(wet?850:740)||
+        planned.distance-a.distance>3000){
+        a.passTarget=null;a.passHold=0;
       }
-      if(!a.passHold&&blocker){
-        const candidates=[clamp(blocker.x-.48,-.80,.80),clamp(blocker.x+.48,-.80,.80)];
-        const score=x=>{
-          let clearance=2;
-          for(const b of nearby){
-            const slack=Math.abs(b.distance-a.distance)/2450;
-            clearance=Math.min(clearance,Math.abs(b.x-x)+slack*.37);
+      const clear=(x,exclude)=>{
+        for(const b of traffic){
+          if(b===exclude)continue;
+          const gap=b.distance-a.distance, rel=b.speed-a.speed;
+          // Check both the lane entry and the space left as it closes.
+          for(const t of [0,.45,.9]){
+            const nextGap=gap+rel*t;
+            if(nextGap<-(wet?790:680)||nextGap>(wet?1030:890))continue;
+            const bx=clamp(b.x+b.lateral*Math.min(t,.42),-1.16,1.16);
+            const ax=a.x+(x-a.x)*Math.min(1,t/.75);
+            if(Math.abs(bx-x)<RIVAL_CLEARANCE||Math.abs(bx-ax)<RIVAL_CLEARANCE)return false;
           }
-          return clearance-Math.abs(x-a.x)*.18;
-        };
-        candidates.sort((x,y)=>score(y)-score(x));
-        if(Math.abs(candidates[0]-blocker.x)>.34){
-          a.passLane=candidates[0];a.passHold=.82;
+        }
+        return true;
+      };
+      if(a.passHold&&planned){
+        // Abort into a follow only before drawing level. Once alongside, keep
+        // the lane and leave space rather than swerving across the other car.
+        if(planned.distance-a.distance>950&&!clear(a.passLane,planned)){
+          a.passTarget=null;a.passHold=0;
+        }else{
+          desired=a.passLane;
+          if(planned.distance-a.distance<850)a.passHold=Math.max(a.passHold,dt+.03);
         }
       }
-      if(a.passHold)desired=a.passLane;
+      if(!a.passHold&&lead){
+        const ahead=lead.distance-a.distance;
+        const options=[lead.x-.51,lead.x+.51].map(x=>clamp(x,-RIVAL_EDGE,RIVAL_EDGE));
+        const score=x=>Math.abs(x-a.x)+Math.abs(x-lane)*.22;
+        const open=options.sort((x,y)=>score(x)-score(y)).find(x=>
+          Math.abs(x-lead.x)>RIVAL_CLEARANCE&&clear(x,lead));
+        if(open!==undefined&&ahead>CONTACT_LENGTH+45){
+          a.passTarget=lead.source===state?-1:lead.source.car;
+          a.passLane=open;a.passHold=1.35;
+          desired=open;
+        }
+      }
+      if(lead&&Math.abs(lead.x-a.x)<RIVAL_CLEARANCE){
+        const ahead=lead.distance-a.distance;
+        // Lift early when changing lanes, and tuck in at a safe gap when blocked.
+        // On wet roads the cushion is longer and the closing rate is lower.
+        const cushion=wet?830:710;
+        const gapSpeed=lead.speed+(ahead-cushion)*(wet?.70:.86);
+        targetSpeed=Math.min(targetSpeed,Math.max(0,gapSpeed));
+      }
+      const alongside=traffic.filter(b=>Math.abs(b.distance-a.distance)<(wet?800:705));
+      if(alongside.length){
+        // Do not cross a car already beside us to return to the racing line.
+        // Use the nearest available space when boxed between two cars.
+        const choices=[clamp(desired,-RIVAL_EDGE,RIVAL_EDGE),clamp(a.x,-RIVAL_EDGE,RIVAL_EDGE)];
+        for(const b of alongside)for(const side of [-1,1]){
+          choices.push(clamp(b.x+side*RIVAL_CLEARANCE,-RIVAL_EDGE,RIVAL_EDGE));
+        }
+        const cost=x=>Math.abs(x-desired)+alongside.reduce((n,b)=>{
+          const separation=Math.abs(b.x-x);
+          const crosses=(b.x-a.x)*(b.x-x)<0;
+          return n+(crosses?4:0)+Math.max(0,RIVAL_CLEARANCE-separation)*9;
+        },0);
+        desired=choices.reduce((best,x)=>cost(x)<cost(best)?x:best);
+      }
+    }else{
+      a.passHold=0;a.passTarget=null;
     }
-    const wanted=clamp((desired-a.x)*2.45,-1,1);
+    const change=targetSpeed-a.speed;
+    const brake=targetSpeed<freeSpeed?(wet?1.05:1.28):.72;
+    a.speed+=clamp(change,-base*brake,base*.49)*Math.min(1,dt*(targetSpeed<freeSpeed?4:Math.abs(change)<base*.13?4:1));
+    a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
+    const wanted=clamp((desired-a.x)*(a.passHold?3.5:2.45),-1,1);
     a.turn=(a.turn||0)+(wanted-(a.turn||0))*(1-Math.exp(-dt*5));
-    const rate=a.turn*.72*Math.min(1,a.speed/(base*.7));
+    const rate=a.turn*(a.passHold?(wet?.81:.97):.72)*Math.min(1,a.speed/(base*.7));
     a.lateral=(a.lateral||0)+(rate-(a.lateral||0))*(1-Math.exp(-dt*6));
     const projected=a.x+(a.lateral*(a.spinLeft>0?.23:1)+a.bump)*dt;
     // Rivals stay on the racing line normally, but an impact can send them onto the verge.
@@ -233,7 +295,6 @@ export function updateRivals(ai,state,settings,dt,track){
     if(a.distance===track.length*SEGMENT){a.finished=true;a.time=state.elapsed;}
   }
 }
-const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
 const mass=car=>[1,.89,1.03,1.24,.94,1.01][car.car]??1;
 const smoothContact=t=>t*t*(3-2*t);
 export function contactView(car){
