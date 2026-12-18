@@ -558,7 +558,7 @@ function playHighlights(clips,results){
   r.replay=true;$('race').dataset.camera='tv';
   overlay.hidden=false;layout();
   skip.focus({preventScroll:true});
-  let index=0, time=0, last;
+  let index=0, time=0, last, hold=0, clock=0;
   function end(){
     if(!r.replay)return;
     r.replay=false;cancelAnimationFrame(frameId);
@@ -571,21 +571,24 @@ function playHighlights(clips,results){
     const clip=clips[index];
     $('replayTitle').textContent=REPLAY_LABELS[clip.kind];
     $('replayCount').textContent=(index+1)+' / '+clips.length;
-    time=0;renderer.resetMotion();
+    time=clip.frames[0].time;hold=0;clock=0;renderer.resetMotion();
   }
   function draw(now){
     if(race!==r||!r.replay)return;
     try{
       const dt=last===undefined||document.hidden?0:Math.min(.08,(now-last)/1000);
-      last=now;time+=dt;
+      last=now;clock+=dt;
       let clip=clips[index];
-      const duration=()=>((clip.frames.at(-1).time-clip.frames[0].time)/.86)+.45;
-      if(time>duration()){
+      const finish=clip.frames.at(-1).time;
+      const nearMoment=(clip.kind==='jump'||clip.kind==='crash')&&time>clip.time-.16&&time<clip.time+.67;
+      if(time>=finish)hold+=dt;
+      else time=Math.min(finish,time+dt*(nearMoment?.69:.96));
+      if(hold>.43){
         if(++index>=clips.length){end();return;}
         shot();clip=clips[index];
       }
-      const f=replayFrame(clip.frames,clip.frames[0].time+time*.86);
-      renderer.render(f.state,{...r.opts,view:REPLAY_VIEW},r.track,f.cars,f.time);
+      const f=replayFrame(clip.frames,time);
+      renderer.render(f.state,{...r.opts,view:REPLAY_VIEW,replayShot:clip.kind},r.track,f.cars,clock);
       frameId=requestAnimationFrame(draw);
     }catch(error){
       console.warn('Replay unavailable',error);end();

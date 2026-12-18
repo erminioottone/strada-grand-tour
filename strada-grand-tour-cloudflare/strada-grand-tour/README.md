@@ -82,6 +82,8 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
 - Cycle Chase, Overhead and Cockpit with **C**. TV is reserved for post-race
   highlights: jumps, clean passes, major impacts and the finish. Skip to your
   results at any time, or choose **Watch TV highlights** to see them again.
+  TV uses a continuous tracking angle per highlight, with short slow motion
+  around major impacts and jumps.
 - Watch the turn arrow beneath the progress bar. When it shows **BRAKE**,
   slow before turning, especially on wet roads.
 - A light brush moves the cars apart; a forceful sideswipe or offset hit can

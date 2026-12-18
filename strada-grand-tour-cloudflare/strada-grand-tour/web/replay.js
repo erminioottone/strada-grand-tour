@@ -40,6 +40,7 @@ export class RaceHighlights {
   overtook(state,rivals){
     let passed=false;
     for(const rival of rivals){
+      if(rival.oncoming)continue;
       const id=rival.car, gap=state.distance-rival.distance;
       if(state.elapsed>=3&&gap< -260&&gap> -3000&&!rival.finished)this.gaps.set(id,state.elapsed);
       const began=this.gaps.get(id);
@@ -68,16 +69,36 @@ export class RaceHighlights {
     return chosen.sort((a,b)=>a.time-b.time);
   }
 }
+const matchCar=(a,b)=>a?.car===b.car&&a?.oncoming===b.oncoming&&a?.trafficId===b.trafficId;
+function getCar(frame,car,i){
+  return matchCar(frame?.cars[i],car)?frame.cars[i]:frame?.cars.find(other=>matchCar(other,car));
+}
+function smoothPosition(a,b,before,after,dt,backDt,forwardDt,t){
+  const out=blend(a,b,t);
+  // Match velocity on either side of each recorded frame, but never invent
+  // extra distance, lateral movement, or a jump above the recorded envelope.
+  if(!before&&!after)return out;
+  for(const key of ['distance','x','jump']){
+    const delta=b[key]-a[key];
+    const limit=other=>delta*other>0?Math.sign(delta)*Math.min(Math.abs(delta),Math.abs(other)):0;
+    const m0=before&&backDt>0?limit((a[key]-before[key])*dt/backDt):delta;
+    const m1=after&&forwardDt>0?limit((after[key]-b[key])*dt/forwardDt):delta;
+    const t2=t*t,t3=t2*t;
+    const fit=a[key]+(3*t2-2*t3)*delta+(t3-2*t2+t)*m0+(t3-t2)*m1;
+    out[key]=Math.max(Math.min(a[key],b[key]),Math.min(Math.max(a[key],b[key]),fit));
+  }
+  return out;
+}
 export function replayFrame(frames,time){
   const next=frames.findIndex(f=>f.time>=time);
   if(next<0)return frames.at(-1);
   if(next===0)return frames[0];
-  const a=frames[next-1],b=frames[next];
-  const t=(time-a.time)/(b.time-a.time);
+  const a=frames[next-1],b=frames[next],before=frames[next-2],after=frames[next+1];
+  const dt=b.time-a.time,t=(time-a.time)/dt;
+  const smooth=(x,y,p,q)=>smoothPosition(x,y,p,q,dt,a.time-(before?.time??a.time),(after?.time??b.time)-b.time,t);
   const cars=b.cars.map((car,i)=>{
-    const match=other=>other?.car===car.car&&other.oncoming===car.oncoming&&other.trafficId===car.trafficId;
-    const from=match(a.cars[i])?a.cars[i]:a.cars.find(match);
-    return from?blend(from,car,t):car;
+    const from=getCar(a,car,i);
+    return from?smooth(from,car,getCar(before,car,i),getCar(after,car,i)):car;
   });
-  return {time,state:blend(a.state,b.state,t),cars};
+  return {time,state:smooth(a.state,b.state,before?.state,after?.state),cars};
 }

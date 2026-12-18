@@ -122,3 +122,43 @@ test('all six traffic bodies remain visible through a close cockpit pass on desk
     }finally{await context.close();}
   }
 });
+
+test('TV keeps grounded and airborne cars visible through snowy Dolomite highlights',async ({browser,baseURL})=>{
+  for(const {name,...layout} of [layouts[0],layouts[1]]){
+    const context=await browser.newContext(layout);
+    try{
+      const page=await context.newPage();
+      await page.goto(baseURL);
+      const scores=await page.evaluate(async()=>{
+        const [{Renderer,camera,televisionPose},{buildTrack,SEGMENT,startDriver}]=await Promise.all([
+          import('/render.js'),import('/data.js')
+        ]);
+        const canvas=document.createElement('canvas'), panorama=new Image();
+        panorama.src='/media/italia.webp';await panorama.decode();
+        const renderer=new Renderer(canvas,panorama),track=buildTrack(4),{w:W,h:H}=renderer;
+        const out=[];
+        for(const [shot,jump] of [['jump',0],['jump',2.4],['pass',0],['crash',0],['finish',0]]){
+          const state={...startDriver(-.31),distance:396*SEGMENT,speed:5600,jump,air:jump?.55:0};
+          const options={view:3,stage:4,car:3,weather:3,replayShot:shot};
+          const pack=[{...startDriver(.4),car:5,distance:state.distance+390,speed:5500}];
+          renderer.resetMotion();renderer.render(state,options,track,pack,1.8);
+          const cam=camera(track,state,W,H,0,3,{},1/60,shot);
+          const p=televisionPose(cam,track,state.distance,state.x,jump,W);
+          const q=televisionPose(cam,track,state.distance,state.x,0,W);
+          const ctx=renderer.ctx,d=canvas.width/W;
+          const sample=ctx.getImageData(Math.round((p.x-28)*d),Math.round((p.y-66)*d),Math.round(56*d),Math.round(68*d)).data;
+          let orange=0;
+          for(let i=0;i<sample.length;i+=4)if(sample[i]>142&&sample[i]>sample[i+1]+34&&sample[i+1]>sample[i+2]+9)orange++;
+          out.push({shot,jump,orange,x:p.x/W,y:p.y/H,separation:q.y-p.y});
+        }
+        return out;
+      });
+      for(const row of scores){
+        expect(row.orange,name+' '+JSON.stringify(row)).toBeGreaterThan(35);
+        expect(row.x).toBeGreaterThan(.10);expect(row.x).toBeLessThan(.90);
+        expect(row.y).toBeGreaterThan(.18);expect(row.y).toBeLessThan(.85);
+        if(row.jump)expect(row.separation).toBeGreaterThan(25);
+      }
+    }finally{await context.close();}
+  }
+});

@@ -9,12 +9,16 @@ export function cockpitCarPoint(x,y,z,depth,ray){
   // screen center. This matters when an oncoming car is close and off-axis.
   return [(x-ray.x*z)*k,(y-ray.y*z)*k];
 }
+export function televisionCarPoint(x,y,z,depth,pose){
+  const height=y+pose.grade*(x*pose.roadSin+z*pose.roadCos);
+  return cockpitCarPoint(x,-pose.ct*height-pose.st*z,pose.ct*z-pose.st*height,depth,pose);
+}
 const roadPaint=[
   ['#5a9daf','#1c5368'],['#dcac55','#79521f'],['#8988b7','#45426d'],
   ['#be755b','#6d433b'],['#81a992','#345944'],['#809bc4','#3b5178']
 ];
 export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pitch=0,
-  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false,civilian=false,cockpitRay=null}){
+  boosting=false,brake=false,speed=0,clock=0,spin=0,headingImpact=0,ghost=false,civilian=false,cockpitRay=null,tvPose=null}){
   const c=civilian?{color:roadPaint[car][0],dark:roadPaint[car][1],accent:'#e5eef0'}:CARS[car];
   const coupe=car===0, mini=car===1, sport=car===2, truck=car===3, retro=car===4, rally=car===5;
   const scale=focal/depth;
@@ -28,9 +32,15 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
   g.rotate(roll);
   g.scale(scale,scale);
   if(ghost)g.globalAlpha*=.78;
-  const P=(u,v,w)=>{
-    u*=wide; v*=high; w*=len;
-    const d=w*co-u*si, x=u*co+w*si;
+  const cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const P=tvPose?(u,v,w)=>{
+    u*=wide;v*=high;w*=len;
+    const h=v*cp+w*sp;
+    w=w*cp-v*sp;
+    return televisionCarPoint(u*co+w*si,h,w*co-u*si,depth,tvPose);
+  }:(u,v,w)=>{
+    u*=wide;v*=high;w*=len;
+    const d=w*co-u*si,x=u*co+w*si;
     if(cockpitRay)return cockpitCarPoint(x,-v,d,depth,cockpitRay);
     const k=depth/Math.max(.35,depth+d);
     return [x*k,-(v+d*(.346+pitch))*k];
@@ -58,7 +68,13 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
   function rim(cx,cy,cz,rx,ry,fill,stroke,width=.011){
     const [a,b]=P(cx,cy,cz);
     const k=depth/Math.max(.35,depth+cz*len*co-cx*wide*si);
-    g.beginPath();g.ellipse(a,b,Math.abs(rx*co*k),Math.abs(ry*k),-si*.24,0,Math.PI*2);
+    g.beginPath();
+    if(tvPose){
+      for(let j=0;j<=16;j++){
+        const theta=Math.PI*j/8,q=P(cx+rx*Math.cos(theta),cy+ry*Math.sin(theta),cz);
+        if(j===0)g.moveTo(...q);else g.lineTo(...q);
+      }
+    }else g.ellipse(a,b,Math.abs(rx*co*k),Math.abs(ry*k),-si*.24,0,Math.PI*2);
     g.fillStyle=fill;g.fill();
     if(stroke){g.lineWidth=width;g.strokeStyle=stroke;g.stroke();}
   }
