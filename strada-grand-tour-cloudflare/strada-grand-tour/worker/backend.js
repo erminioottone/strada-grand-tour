@@ -16,13 +16,13 @@ if(method==='POST'&&request.headers.get('origin')&&request.headers.get('origin')
 if(!env.DB)return json({error:'Friend races are temporarily unavailable. You can still play Time trial or Rivals.'},503);
 const db=env.DB.withSession?env.DB.withSession('first-primary'):env.DB;
 if(path==='/api/rooms'&&method==='POST'){
-const b=await body(request),s=b.settings;if(!s||!integer(s.stage,0,3)||!integer(s.weather,0,2)||!integer(s.difficulty,0,2)||!integer(b.car,0,4))fail('Choose a valid car and race setup.');
+const b=await body(request),s=b.settings;if(!s||!integer(s.stage,0,3)||!integer(s.weather,0,2)||!integer(s.difficulty,0,2)||!integer(b.car,0,5))fail('Choose a valid car and race setup.');
 const now=Date.now();await db.prepare('DELETE FROM rooms WHERE expires < ?').bind(now).run();const count=await db.prepare('SELECT COUNT(*) AS count FROM rooms').first();if(count.count>=2000)fail('The starting grid is full. Please try again later.',429);
 const settings=JSON.stringify({stage:s.stage,weather:s.weather,difficulty:s.difficulty}),token=random(32),tokenHash=await hash(token);let code;for(let tries=0;tries<3;tries++){code=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>alphabet[n%32]).join('');try{await db.batch([db.prepare('INSERT INTO rooms (code,settings,created,expires,status) VALUES (?,?,?,?,?)').bind(code,settings,now,now+30*60*1000,'waiting'),db.prepare('INSERT INTO players (room,slot,token,car,updated) VALUES (?,1,?,?,?)').bind(code,tokenHash,b.car,now)]);break}catch(e){if(tries===2)throw e}}
 return json({code,token,settings:JSON.parse(settings)},201)}
 const m=path.match(/^\/api\/rooms\/([A-HJ-NP-Z2-9]{8})(?:\/(join|start|state|leave))?$/);if(!m)fail('This road does not exist.',404);const code=m[1],action=m[2],room=await roomLookup(db,code);
 if(action==='join'&&method==='POST'){
-if(room.status!=='waiting'||room.start)fail('This race has already started or closed. Ask for a new code.',409);const b=await body(request);if(!integer(b.car,0,4))fail('Choose a valid car.');const token=random(32);const result=await db.prepare('INSERT OR IGNORE INTO players (room,slot,token,car,updated) SELECT ?,2,?,?,? WHERE EXISTS (SELECT 1 FROM rooms WHERE code = ? AND status = ? AND start IS NULL)').bind(code,await hash(token),b.car,Date.now(),code,'waiting').run();if(!result.meta.changes)fail('This race already has two drivers.',409);return json({code,token,settings:JSON.parse(room.settings)},201)}
+if(room.status!=='waiting'||room.start)fail('This race has already started or closed. Ask for a new code.',409);const b=await body(request);if(!integer(b.car,0,5))fail('Choose a valid car.');const token=random(32);const result=await db.prepare('INSERT OR IGNORE INTO players (room,slot,token,car,updated) SELECT ?,2,?,?,? WHERE EXISTS (SELECT 1 FROM rooms WHERE code = ? AND status = ? AND start IS NULL)').bind(code,await hash(token),b.car,Date.now(),code,'waiting').run();if(!result.meta.changes)fail('This race already has two drivers.',409);return json({code,token,settings:JSON.parse(room.settings)},201)}
 const player=await authenticate(db,request,code);
 if(!action&&method==='GET')return json(await roomData(db,room));
 if(action==='start'&&method==='POST'){
@@ -35,4 +35,21 @@ if(action==='leave'&&method==='POST'){
 if(player.slot===1||room.start)await db.prepare('UPDATE rooms SET status = ? WHERE code = ?').bind('closed',code).run();else await db.prepare('DELETE FROM players WHERE room = ? AND slot = ?').bind(code,player.slot).run();return json({ok:true})}
 fail('This action is not available.',405)
 }catch(e){if(e instanceof GameError)return json({error:e.message},e.status);console.error('Game API failure',e?.message);return json({error:'The starting line is busy. Please try again in a moment.'},503)}}
-export function serveAsset(request,assets){const path=new URL(request.url).pathname;const asset=assets[path==='/'?'/index.html':path];if(!asset)return new Response('Road not found',{status:404,headers:HEADERS});return new Response(request.method==='HEAD'?null:asset.body,{headers:{...HEADERS,'Content-Type':asset.type,'Cache-Control':'no-cache'}})}
+export function serveAsset(request,assets){
+  const path=new URL(request.url).pathname;
+  const asset=assets[path==='/'?'/index.html':path];
+  if(!asset)return new Response('Road not found',{status:404,headers:HEADERS});
+  let body=null;
+  if(request.method!=='HEAD'){
+    body=asset.body;
+    if(asset.binary){
+      if(Uint8Array.fromBase64)body=Uint8Array.fromBase64(body);
+      else{
+        const data=atob(body);
+        body=new Uint8Array(data.length);
+        for(let i=0;i<data.length;i++)body[i]=data.charCodeAt(i);
+      }
+    }
+  }
+  return new Response(body,{headers:{...HEADERS,'Content-Type':asset.type,'Cache-Control':'no-cache'}});
+}
