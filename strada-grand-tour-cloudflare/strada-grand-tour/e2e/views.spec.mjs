@@ -1,0 +1,86 @@
+import {test,expect} from '@playwright/test';
+
+const layouts=[
+  {name:'desktop',viewport:{width:1100,height:690}},
+  {name:'phone portrait',viewport:{width:390,height:844},hasTouch:true,isMobile:true},
+  {name:'phone landscape',viewport:{width:844,height:390},hasTouch:true,isMobile:true},
+];
+for(const {name,...layout} of layouts)test('all car, stage, weather, difficulty, mode and camera settings render on '+name,async ({browser,baseURL})=>{
+  test.setTimeout(180000);
+  const context=await browser.newContext(layout);
+  try{
+    const page=await context.newPage();
+    await page.goto(baseURL);
+    const result=await page.evaluate(async useTouch=>{
+      const [{CARS,STAGES,WEATHER,DIFFICULTIES,MODES,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,resolveContacts,cornerNote},{Renderer},{drawHUD}]=await Promise.all([
+        import('/data.js'),import('/render.js'),import('/hud.js')
+      ]);
+      const panorama=new Image();panorama.src='/media/tour.webp';await panorama.decode();
+      const renderer=new Renderer(document.createElement('canvas'),panorama);
+      const tracks=STAGES.map((_,i)=>buildTrack(i));let checked=0;
+      for(const stage of STAGES.keys())for(const weather of WEATHER.keys())
+      for(const difficulty of DIFFICULTIES.keys())for(const mode of MODES.keys())
+      for(const car of CARS.keys()){
+        const settings={stage,weather,difficulty,mode,car};
+        const track=tracks[stage];
+        // Sweep across gentle straights, tight bends, crests and descents,
+        // varying location by setup so the whole course is represented.
+        const n=[118,266,487,647,852,1002,1150,1440][(car+mode*3+weather+difficulty+stage)%8];
+        const distance=n*SEGMENT;
+        const s={...startDriver(-.18),distance,speed:4600+300*weather,elapsed:12};
+        const pack=mode===0?[]:mode===2?[{...startDriver(.36),online:true,car:(car+1)%6,distance:distance-800,speed:4600}]:
+          createRivals(car).map((a,i)=>({...a,x:[.34,-.53,.61,-.58,.48][i],distance:distance+i*820-800,speed:4450+i*170,jump:0}));
+        const input={steer:car%2?.46:-.46,gas:true,brake:car===4,boost:car===1,drift:car===3};
+        const state=stepPhysics(s,input,settings,1/30,track,pack);
+        if(mode===1||mode===3){
+          updateRivals(pack,state,settings,1/30,track);
+          resolveContacts(state,pack,new Set(),track.length*SEGMENT,weather);
+        }
+        if(![state.speed,state.distance,state.x].every(Number.isFinite))throw Error('Non-finite simulation: '+JSON.stringify(settings));
+        for(const view of [0,1,2,3]){
+          try{
+            renderer.resetMotion();
+            renderer.render(state,{...settings,view,brake:input.brake},track,pack,13+checked/60);
+            drawHUD(renderer.ctx,renderer.w,renderer.h,state,settings,track,pack,null,{
+              touch:useTouch,bend:cornerNote(track,state.distance,state.speed,weather),notice:'',countdown:'',
+            });
+            if(checked%72===0){
+              const {width,height}=renderer.canvas;
+              const pixel=renderer.ctx.getImageData(Math.floor(width*.5),Math.floor(height*.53),1,1).data;
+              if(!pixel[0]&&!pixel[1]&&!pixel[2])throw Error('Black frame');
+            }
+          }catch(error){throw new Error('Combination '+JSON.stringify({...settings,view})+': '+error.message);}
+          checked++;
+        }
+      }
+      return {checked,width:renderer.w,height:renderer.h};
+    },!!layout.hasTouch);
+    expect(result).toEqual({checked:3456,...layout.viewport});
+  }finally{await context.close();}
+});
+
+test('overhead race moves projected scenery instead of drawing the fixed panorama',async ({page})=>{
+  await page.addInitScript(()=>{
+    window.panoramaDraws=0;window.sceneryDraws=0;
+    const draw=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(source,...args){
+      if(this.canvas.id==='gameCanvas'){
+        if(source?.src?.includes('/media/tour.webp'))window.panoramaDraws++;
+        if(source instanceof HTMLCanvasElement)window.sceneryDraws++;
+      }
+      return draw.call(this,source,...args);
+    };
+  });
+  const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.goto('/');
+  await page.locator('#startBtn').click();
+  await expect.poll(()=>page.evaluate(()=>window.panoramaDraws)).toBeGreaterThan(0);
+  await page.locator('#cameraBtn').click();
+  await expect(page.locator('#race')).toHaveAttribute('data-camera','overhead');
+  const before=await page.evaluate(()=>({sky:window.panoramaDraws,props:window.sceneryDraws}));
+  await page.keyboard.down('w');
+  try{await expect.poll(()=>page.evaluate(()=>window.sceneryDraws)).toBeGreaterThan(before.props+30);}
+  finally{await page.keyboard.up('w');}
+  expect(await page.evaluate(()=>window.panoramaDraws)).toBe(before.sky);
+  expect(errors).toEqual([]);
+});

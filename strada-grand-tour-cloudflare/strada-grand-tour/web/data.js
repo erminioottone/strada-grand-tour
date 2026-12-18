@@ -181,13 +181,38 @@ export function updateRivals(ai,state,settings,dt,track){
     const speed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-.035*Math.abs(bend)));
     a.speed+=(clamp(speed-a.speed,-base*.72,base*.49))*dt*(Math.abs(speed-a.speed)<base*.13?4:1);
     a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
-    const lane=.55*Math.sin(a.distance/10100+i*2.7)+bend*.17;
+    const lane=.48*Math.sin(a.distance/11900+i*2.7)+bend*.17;
     let desired=k<34?a.x:lane;
-    for(const b of [...ai,state]){
-      if(a===b||Math.abs(b.distance-a.distance)>1100)continue;
-      if(Math.abs(b.x-a.x)<.39) desired=b.x+(a.x<b.x?-.44:.44);
+    a.passHold=Math.max(0,(a.passHold||0)-dt);
+    if(k>=13&&!a.air&&!a.spinLeft){
+      // Pick a clear side of the nearest blocking car, then hold that lane
+      // for a beat instead of changing direction every time the pack crosses.
+      const nearby=ai.filter(b=>a!==b&&!b.finished&&Math.abs(b.distance-a.distance)<1900);
+      if(!state.finished&&Math.abs(state.distance-a.distance)<1900)nearby.push(state);
+      let blocker=null;
+      for(const b of nearby){
+        const ahead=b.distance-a.distance;
+        if(ahead<0||ahead>1450||Math.abs(b.x-a.x)>.35||b.speed>a.speed+400)continue;
+        if(!blocker||ahead<blocker.distance-a.distance)blocker=b;
+      }
+      if(!a.passHold&&blocker){
+        const candidates=[clamp(blocker.x-.48,-.80,.80),clamp(blocker.x+.48,-.80,.80)];
+        const score=x=>{
+          let clearance=2;
+          for(const b of nearby){
+            const slack=Math.abs(b.distance-a.distance)/2450;
+            clearance=Math.min(clearance,Math.abs(b.x-x)+slack*.37);
+          }
+          return clearance-Math.abs(x-a.x)*.18;
+        };
+        candidates.sort((x,y)=>score(y)-score(x));
+        if(Math.abs(candidates[0]-blocker.x)>.34){
+          a.passLane=candidates[0];a.passHold=.82;
+        }
+      }
+      if(a.passHold)desired=a.passLane;
     }
-    const wanted=clamp((desired-a.x)*2.25,-1,1);
+    const wanted=clamp((desired-a.x)*2.45,-1,1);
     a.turn=(a.turn||0)+(wanted-(a.turn||0))*(1-Math.exp(-dt*5));
     const rate=a.turn*.72*Math.min(1,a.speed/(base*.7));
     a.lateral=(a.lateral||0)+(rate-(a.lateral||0))*(1-Math.exp(-dt*6));
