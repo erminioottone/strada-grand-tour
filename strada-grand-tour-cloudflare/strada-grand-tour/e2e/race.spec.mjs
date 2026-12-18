@@ -12,6 +12,15 @@ async function instrumentRace(page){
       test.state={stage:r.opts.stage,weather:r.opts.weather,mode:r.opts.mode,
         difficulty:r.opts.difficulty,count:r.count,time:r.clock,distance:r.state.distance,
         spinning:r.state.spinLeft>0,crash:r.state.crash??null,speed:r.state.speed,x:r.state.x};
+      if(test.finishOnce&&r.count<=0){
+        test.finishOnce=false;
+        Object.assign(r.state,{x:0,distance:r.track.length*SEGMENT-50,speed:3900,air:0,jump:0});
+      }
+      if(test.jumpOnce&&r.count<=0){
+        test.jumpOnce=false;
+        Object.assign(r.state,{x:0,distance:124*SEGMENT+190,speed:4600,turn:0,slide:0,lateral:0,air:0,jump:0});
+        for(let i=0;i<r.ai.length;i++)r.ai[i].distance=29000+i*900;
+      }
       if(test.dropFrame){test.dropFrame=false;throw new Error('Test renderer failure');}
       if(test.crashOnce&&r.count<=0){
         test.crashOnce=false;
@@ -104,7 +113,7 @@ test('an expired Friends lobby returns to the menu with a useful message',async 
   expect(polls).toBe(2);
 });
 
-test('all four cameras stay playable in wet mountain racing with reduced motion',async ({page})=>{
+test('all three driving cameras stay playable in wet mountain racing with reduced motion',async ({page})=>{
   const errors=[];
   page.on('pageerror',error=>errors.push(String(error)));
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -113,7 +122,7 @@ test('all four cameras stay playable in wet mountain racing with reduced motion'
   await page.keyboard.down('w');
   try{
     await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.distance)).toBeGreaterThan(500);
-    for(const view of ['overhead','cockpit','tv','chase']){
+    for(const view of ['overhead','cockpit','chase']){
       await page.keyboard.press('c');
       await expect(page.locator('#race')).toHaveAttribute('data-camera',view);
       const distance=await page.evaluate(()=>window.stradaTest.state.distance);
@@ -153,4 +162,55 @@ test('phone accelerates, steers and brakes without losing held touch inputs',asy
     await touch('touchEnd',[]);
     await expect(page.getByRole('dialog')).not.toBeVisible();
   }finally{await context.close();}
+});
+
+test('TV is replay-only: real ramp and finish produce highlights, then skip returns to saved results',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  await page.addInitScript(()=>localStorage.setItem('strada-camera','3'));
+  await instrumentRace(page);
+  await startRivalsInRain(page);
+  const race=page.locator('#race');
+  await expect(race).toHaveAttribute('data-camera','chase');
+  for(const view of ['overhead','cockpit','chase']){
+    await page.locator('#cameraBtn').click();
+    await expect(race).toHaveAttribute('data-camera',view);
+  }
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.time)).toBeGreaterThan(3.2);
+  await page.evaluate(()=>{window.stradaTest.jumpOnce=true;});
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.distance)).toBeGreaterThan(25000);
+  // Let the real ramp play through and leave a distinct finish clip.
+  const jumpStart=await page.evaluate(()=>window.stradaTest.state.time);
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.time)).toBeGreaterThan(jumpStart+2.8);
+  await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
+  await expect(page.locator('#replayTitle')).toHaveText('Big jump');
+  await expect(page.locator('#replayCount')).toHaveText('1 / 2');
+  await expect(race).toHaveAttribute('data-camera','tv');
+  await expect(page.locator('#cameraBtn')).not.toBeVisible();
+  await expect(page.locator('#pauseBtn')).not.toBeVisible();
+  await expect(page.locator('#replayTitle')).toHaveText('Finish line',{timeout:8000});
+  await page.getByRole('button',{name:'Skip highlights'}).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText('1 jumps');
+  expect(await page.evaluate(()=>Number(localStorage.getItem('strada-best-v2-3-0-1-1-1')))).toBeGreaterThan(0);
+  await page.getByRole('button',{name:'Watch TV highlights'}).click();
+  await expect(page.locator('#replayTitle')).toHaveText('Big jump');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button',{name:'Race again'}).click();
+  await expect(race).toHaveAttribute('data-camera','chase');
+  await expect(page.locator('#replay')).not.toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('reduced motion goes straight to results with optional TV highlights',async ({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await instrumentRace(page);
+  await startRivalsInRain(page);
+  await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.locator('#replay')).not.toBeVisible();
+  await page.getByRole('button',{name:'Watch TV highlights'}).click();
+  await expect(page.locator('#replayTitle')).toHaveText('Finish line');
+  await expect(page.getByRole('dialog')).toBeVisible({timeout:8000});
 });

@@ -72,6 +72,9 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
 
 ## Driving the bends
 
+- Cycle Chase, Overhead and Cockpit with **C**. TV is reserved for post-race
+  highlights: jumps, clean passes, major impacts and the finish. Skip to your
+  results at any time, or choose **Watch TV highlights** to see them again.
 - Watch the turn arrow beneath the progress bar. When it shows **BRAKE**,
   slow before turning, especially on wet roads.
 - A light brush moves the cars apart; a forceful sideswipe or offset hit can
@@ -80,7 +83,8 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
 - Standard gamepads: left stick or D-pad to steer, right trigger for gas,
   left trigger to brake, A/Cross to boost and X/Square to drift.
   Keyboard and multitouch controls still work. The operating system's
-  reduced-motion preference disables camera shake, tilt and speed lines.
+  reduced-motion preference disables camera shake, tilt, speed lines and
+  automatic TV highlights.
 
 ## Cloudflare deployment
 
