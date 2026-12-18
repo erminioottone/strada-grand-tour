@@ -17,8 +17,13 @@ export class FriendRace{
         headers:{'Content-Type':'application/json',...(this.token?{Authorization:'Bearer '+this.token}:{})},
         body:body?JSON.stringify(body):undefined,signal:ctrl.signal
       });
-      const result=await response.json();
-      if(!response.ok)throw new Error(result.error||'Race unavailable. Please try again.');
+      const result=await response.json().catch(()=>null);
+      if(!response.ok){
+        const error=new Error(result?.error||'Race unavailable. Please try again.');
+        error.status=response.status;
+        throw error;
+      }
+      if(!result||typeof result!=='object')throw new Error('Invalid response from the race server.');
       if(result.now)this.offset=result.now-(t+Date.now())*.5;
       return result;
     }finally{clearTimeout(timeout);}
@@ -29,7 +34,11 @@ export class FriendRace{
       await this.request('',{settings:{stage,weather,difficulty},car});
     this.slot=code?2:1;
     this.settings=res.settings;this.code=res.code;this.token=res.token;
-    if(this.closed){this.leave();return;}
+    if(this.closed){
+      // A room may be created after the user closes the pending request.
+      if(this.token)this.request('/'+this.code+'/leave',{}).catch(()=>{});
+      return;
+    }
     this.timer=setInterval(()=>this.poll(),350);
     await this.poll();
   }
@@ -52,10 +61,18 @@ export class FriendRace{
       this.mine=res.players.find(p=>p.slot===this.slot);
       this.received=performance.now();
       if(res.status==='closed'){
-        this.closed=true;clearInterval(this.timer);
+        this.closed=true;this.closeReason='left';clearInterval(this.timer);
       }else if(this.other?.finished&&this.mine?.finished)clearInterval(this.timer);
-    }catch{
-      this.offline=true;
+    }catch(error){
+      if(this.closed||this.leaving)return;
+      const status=error.status;
+      if([401,403,404,410].includes(status)){
+        this.closed=true;
+        this.closeReason=status===410?'expired':status===404?'missing':'session';
+        this.offline=false;
+        this.other=null;
+        clearInterval(this.timer);
+      }else this.offline=true;
     }finally{
       this.busy=false;
     }
@@ -73,9 +90,10 @@ export class FriendRace{
     return [{...other,distance,online:true}];
   }
   leave(){
+    const notify=!this.closed;
     clearInterval(this.timer);
     this.closed=true;this.leaving=true;
-    if(this.token)this.request('/'+this.code+'/leave',{}).catch(()=>{});
+    if(notify&&this.token)this.request('/'+this.code+'/leave',{}).catch(()=>{});
   }
 }
 function clampAge(t){return Math.max(0,Math.min(.4,t));}

@@ -42,6 +42,17 @@ npm run offline
 
 These four commands use Node's built-in modules. The build regenerates the tracked `worker/index.js` and creates `dist/server/index.js`. Run it before testing and include the regenerated Worker with source changes. The tests compare the Worker responses with the source assets, exercise race mechanics and scores, and use an in-memory SQLite database for the room API.
 
+The **Strada checks** GitHub workflow rebuilds the Worker, checks that the tracked Worker has not gone stale, and runs Node and Chromium tests. It does not publish to Cloudflare. To run the Chromium tests locally:
+
+```sh
+npm ci
+npx playwright install chromium
+npm run build
+npm run test:browser
+```
+
+The **Build** ID in the game menu is a short fingerprint of the playable source, not a Git commit SHA. The same fingerprint appears in the GitHub check summary and in the matching offline build. Compare those IDs if Cloudflare seems to be serving an older version.
+
 Open `dist/Strada-Grand-Tour.html` directly for a standalone solo edition. It contains all graphics, controls and game logic. Local storage availability for a downloaded file varies by browser. Keep the same filename and location to help retain saved progress.
 
 ## Hosted development
@@ -91,7 +102,7 @@ The generated Worker embeds the web files and serves them directly. Keep preview
 - All cars and stages are unlocked. There are no ads, purchases, public chat or user profiles.
 - Settings, times and championship progress use local storage. Previous editions' times remain in their original keys. The new physics use a separate record table. **How to play → For grown-ups** includes a clear-times action.
 - Invitation codes restrict entry to a room. A public Worker URL still lets anyone open the game. Use [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) to restrict the entire site to a family or group.
-- Friend races exchange snapshots about every 350 ms. The server records finish times. This lightweight non-contact mode is meant for trusted friends. Rooms expire after 30 minutes and are removed on the next room creation.
+- Friend races exchange snapshots about every 350 ms. Temporary connection errors are retried; expired, missing or unauthorized rooms stop retrying and tell players to start a new room. The server records finish times. This lightweight non-contact mode is meant for trusted friends. Rooms expire after 30 minutes and are removed on the next room creation.
 - If the game loads without multiplayer, check for the `DB` binding and applied migration. A missing database leaves the solo modes available.
 - If recent edits are missing, check the project root and rebuild the embedded Worker. The production branch must contain the updated files.
 

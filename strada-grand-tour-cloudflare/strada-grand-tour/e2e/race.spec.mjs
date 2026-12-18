@@ -1,0 +1,105 @@
+import {test,expect} from '@playwright/test';
+
+async function instrumentRace(page){
+  // Inject only in this test's browser response: the deployed game has no test controls.
+  await page.route('**/game.js',async route=>{
+    const response=await route.fetch();
+    const source=await response.text();
+    const marker='function runFrame(now,r){';
+    if(source.split(marker).length!==2)throw new Error('Race instrumentation point moved');
+    await route.fulfill({response,body:source.replace(marker,marker+`
+      const test=window.stradaTest??={};
+      test.state={stage:r.opts.stage,weather:r.opts.weather,mode:r.opts.mode,
+        difficulty:r.opts.difficulty,count:r.count,time:r.clock,distance:r.state.distance,
+        spinning:r.state.spinLeft>0,crash:r.state.crash??null,speed:r.state.speed,x:r.state.x};
+      if(test.dropFrame){test.dropFrame=false;throw new Error('Test renderer failure');}
+      if(test.crashOnce&&r.count<=0){
+        test.crashOnce=false;
+        Object.assign(r.state,{x:.79,distance:52000,speed:6500,turn:1,lateral:1.75,air:0,jump:0});
+        Object.assign(r.ai[0],{x:1.04,distance:52006,speed:4350,turn:-1,lateral:-.95,air:0,jump:0});
+        for(let i=1;i<r.ai.length;i++)r.ai[i].distance=61000+i*900;
+      }
+    `)});
+  });
+}
+async function startRivalsInRain(page){
+  await page.goto('/');
+  await expect(page.locator('#buildVersion')).toHaveText(/^Build [a-f0-9]{12}$/);
+  await page.locator('#setupBtn').click();
+  await page.getByRole('button',{name:'Florence → Brescia'}).click();
+  await page.locator('#weatherOptions').getByRole('button',{name:'Rain'}).click();
+  await page.locator('#modeOptions').getByRole('button',{name:'Rivals'}).click();
+  await page.locator('#difficultyOptions').getByRole('button',{name:'Touring'}).click();
+  await page.locator('#driveSetup').click();
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest?.state)).toMatchObject({
+    stage:3,weather:1,mode:1,difficulty:1,
+  });
+}
+test('Mountain Pass in Rain keeps rendering after a real sideswipe and can be rejoined',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
+  await instrumentRace(page);
+  await startRivalsInRain(page);
+  await page.evaluate(()=>{window.stradaTest.crashOnce=true;});
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.spinning)).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.crash)).toBe('steer');
+  const before=await page.evaluate(()=>window.stradaTest.state);
+  await page.keyboard.down(before.x>0?'a':'d');
+  try{await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.crash)).toBeNull();}
+  finally{await page.keyboard.up(before.x>0?'a':'d');}
+  await page.keyboard.down('w');
+  try{await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.distance)).toBeGreaterThan(before.distance+500);}
+  finally{await page.keyboard.up('w');}
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a frame error shows a working restart instead of leaving a frozen screen',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  await instrumentRace(page);
+  await startRivalsInRain(page);
+  await page.evaluate(()=>{window.stradaTest.dropFrame=true;});
+  await expect(page.getByRole('heading',{name:'Race interrupted'})).toBeVisible();
+  await page.getByRole('button',{name:'Restart race'}).click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  const clock=await page.evaluate(()=>window.stradaTest.state.time);
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest.state.time)).toBeGreaterThan(clock);
+  expect(errors).toEqual([]);
+});
+
+test('phone portrait is playable and the installed manifest does not lock orientation',async ({browser})=>{
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  try{
+    const page=await context.newPage();
+    await page.goto('http://127.0.0.1:4173/');
+    const manifest=await page.request.get('/manifest.webmanifest');
+    expect((await manifest.json()).orientation).toBeUndefined();
+    await page.locator('#startBtn').tap();
+    await expect(page.getByRole('button',{name:'Pause race'})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Hold accelerator'})).toBeVisible();
+    await page.locator('#cameraBtn').tap();
+    await expect(page.locator('#race')).toHaveAttribute('data-camera','overhead');
+  }finally{await context.close();}
+});
+
+test('an expired Friends lobby returns to the menu with a useful message',async ({page})=>{
+  let polls=0;
+  await page.route('**/api/rooms',route=>route.fulfill({status:201,json:{
+    code:'ABCD2345',token:'test-token',settings:{stage:3,difficulty:1,weather:1},
+  }}));
+  await page.route('**/api/rooms/ABCD2345',route=>{
+    polls++;
+    return polls===1?route.fulfill({json:{status:'waiting',players:[{slot:1}],start:null}}):
+      route.fulfill({status:410,json:{error:'This room has expired.'}});
+  });
+  await page.goto('/');
+  await page.locator('#setupBtn').click();
+  await page.locator('#modeOptions').getByRole('button',{name:'Friends'}).click();
+  await page.locator('#driveSetup').click();
+  await page.getByRole('button',{name:'Create room'}).click();
+  await expect(page.getByRole('status')).toHaveText(/This room expired\. Create or join a new room/);
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  expect(polls).toBe(2);
+});

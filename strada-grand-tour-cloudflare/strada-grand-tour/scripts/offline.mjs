@@ -2,6 +2,7 @@
 // inline script, so file:// users need no HTTP server, imports or remote fonts.
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {Script} from 'node:vm';
+import {stampBuild} from './build-id.mjs';
 const source=name=>readFileSync('web/'+name,'utf8');
 const data=(name,mime)=>'data:'+mime+';base64,'+readFileSync('web/'+name,'base64');
 const imageUrls=Object.fromEntries(['tour','crew','italia'].map(k=>[k,data('media/'+k+'.webp','image/webp')]));
@@ -33,7 +34,7 @@ const script='"use strict";\nconst modules={},pictures='+JSON.stringify(imageUrl
 const artwork=`for (const name of ['crew','italia']) {
   document.documentElement.style.setProperty('--'+name+'-art','url("'+pictures[name]+'")');
 }`;
-const html=source('index.html').replace('<html lang="en">','<html lang="en" data-offline>')
+const html=stampBuild(source('index.html')).replace('<html lang="en">','<html lang="en" data-offline>')
   .replace('href="/icon.svg"','href="'+data('icon.svg','image/svg+xml')+'"')
   .replace('<link rel="manifest" href="/manifest.webmanifest">','')
   .replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+css+'</style>')

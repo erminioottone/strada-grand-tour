@@ -1,4 +1,5 @@
 import {readFileSync,writeFileSync,mkdirSync,readdirSync} from 'node:fs';
+import {stampBuild} from './build-id.mjs';
 
 const types={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',svg:'image/svg+xml',webmanifest:'application/manifest+json',woff:'font/woff',webp:'image/webp',txt:'text/plain; charset=utf-8'};
 const assets={};
@@ -6,7 +7,8 @@ for(const name of readdirSync('web',{recursive:true}).sort()){
   const ext=name.split('.').at(-1);
   if(!Object.hasOwn(types,ext))continue;
   const binary=['woff','webp'].includes(ext);
-  const body=readFileSync('web/'+name,binary?'base64':'utf8');
+  const source=readFileSync('web/'+name,binary?'base64':'utf8');
+  const body=name==='index.html'?stampBuild(source):source;
   assets['/'+name]={type:types[ext],body,binary};
 }
 const backend=readFileSync('worker/backend.js','utf8')
