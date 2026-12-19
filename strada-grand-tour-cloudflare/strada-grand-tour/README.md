@@ -72,6 +72,12 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
 
 ## Driving the bends
 
+- **Low Grip** and a subtle tire squeal tell you when the tires are close
+  to their limit. Ease off the throttle before the car pushes wide.
+- Complete a **Time Trial** to save a local ghost and compare live splits
+  on the same route, driver, difficulty, weather and traffic settings.
+  Race Setup lets you show or hide your ghost; Auto hides it on touchscreens.
+
 - **Dolomite Switchbacks** is the longest course, with linked hairpins and a fast descent.
 - Choose **Snow** for longer braking distances and less grip under power.
   **Oncoming traffic** is optional in quick races; orange triangles on the

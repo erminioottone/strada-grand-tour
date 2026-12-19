@@ -1,4 +1,4 @@
-import {CARS,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime,resolveContacts,cornerNote} from './data.js';
+import {CARS,RIVAL_STYLES,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime,resolveContacts,cornerNote} from './data.js';
 import {Renderer} from './render.js';
 import {drawMenu} from './menu.js';
 import {drawHUD,place} from './hud.js';
@@ -7,6 +7,7 @@ import {controls} from './controls.js';
 import {FriendRace} from './friends.js';
 import {RaceHighlights,REPLAY_LABELS,replayFrame} from './replay.js';
 import {createTraffic,updateTraffic} from './traffic.js';
+import {GHOST_ARCHIVE,GhostRecorder,ghostKey,lookupGhost,saveGhostBest,ghostAt,ghostSplit} from './ghost.js';
 
 const $=id=>document.getElementById(id);
 const modal=$('modal'),audio=new Sound();
@@ -22,9 +23,9 @@ function save(key,value){
   }catch{return false;}
 }
 const valid=(n,len)=>Number.isInteger(n)&&n>=0&&n<len;
-const config={car:0,stage:0,difficulty:0,weather:0,mode:1,traffic:0};
+const config={car:0,stage:0,difficulty:0,weather:0,mode:1,traffic:0,ghost:0};
 const stored=read('settings',{});
-for(const [key,n] of Object.entries({car:CARS.length,stage:STAGES.length,weather:WEATHER.length,difficulty:DIFFICULTIES.length,mode:standalone?2:3,traffic:2})){
+for(const [key,n] of Object.entries({car:CARS.length,stage:STAGES.length,weather:WEATHER.length,difficulty:DIFFICULTIES.length,mode:standalone?2:3,traffic:2,ghost:3})){
   if(valid(stored[key],n))config[key]=stored[key];
 }
 function compatibleFriends(){
@@ -151,7 +152,7 @@ function garage(){
     for(const b of $('carOptions').children)pressed(b,+b.dataset.id===config.car);
     const c=CARS[config.car];
     const meter=(title,value)=>`<div class="bar">${title}<b><i style="width:${value}%"></i></b></div>`;
-    $('driverInfo').innerHTML='<div><h3>'+c.name+' · '+c.role+'</h3><p>“'+c.line+'”</p></div><div>'+
+    $('driverInfo').innerHTML='<div><h3>'+c.name+' · '+c.role+'</h3><p>“'+c.line+'”</p><p>Rival style: '+RIVAL_STYLES[config.car].name+'</p></div><div>'+
       meter('Speed',Math.round(54+310*(c.pace-.9)))+meter('Handling',Math.round(55+129*(c.grip-.88)))+
       meter('Recharge',Math.round(60+128*(c.charge-.92)))+'</div>';
   }
@@ -176,8 +177,10 @@ function setup(){
     group('mode','Race mode',MODES.slice(0,standalone?2:3))+'</div>'+
     '<div class="group">'+group('difficulty','Difficulty',DIFFICULTIES.map(d=>d.name))+
     group('traffic','Oncoming traffic',['Off','On'])+'</div>'+
+    '<div id="ghostSetup">'+group('ghost','Time Trial ghost',['Auto','On','Off'])+'<small>Auto shows your ghost and split on desktop, with a clear road on touchscreens.</small></div>'+
     '<p class="hint" id="difficultyHelp"></p>'+actions(secondary('setupBack','Main menu'),primary('driveSetup','Race now')),hide,true);
   function details(){
+    $('ghostSetup').hidden=config.mode!==0;
     for(const list of modal.querySelectorAll('[data-key]')){
       for(const b of list.children){
         const {key}=list.dataset, value=+b.dataset.value;
@@ -210,16 +213,17 @@ function help(){
       <div><b>Camera</b>Press C or tap the camera button to cycle Chase, Overhead and Cockpit. TV highlights play after the finish. Portrait and landscape both work.</div>
       <div><b>Oncoming traffic</b>Turn it on in Race Setup for a solo challenge. Orange triangles on the radar mark civilian cars. Keep right when they approach.</div>
       <div><b>Gamepad</b>Use the left stick or D-pad to steer, right trigger for gas, left trigger to brake, A (Cross) to boost and X (Square) to drift.</div>
-      <div><b>Read the road</b>Look for the turn arrows below the progress bar. When they say Brake, slow before the bend, especially in the rain.</div>
+      <div><b>Read the road</b>Look for the turn arrows below the progress bar. When they say Brake, slow before the bend. A Low Grip cue or tire sound means ease off the gas.</div>
       <div><b>After a big crash</b>Explorer returns your car to a clear lane automatically. In Touring and Racer, steer toward the road, then accelerate. The race clock keeps running.</div>
+      <div><b>Chase your best</b>Complete a Time Trial to save a local ghost for that exact setup. Compare live splits or hide it in Race Setup.</div>
       <div><b>Take flight</b>Hit the gold ramps at speed. A clean landing gives you an extra burst of turbo.</div>
       <div><b>Win the tour</b>Score points across four stages. Each round is saved on this device. Press Escape or Ⅱ to pause a solo race.</div>
     </div>`+primary('helpDone','Got it')+'<button class="text-button" id="parentsBtn">For grown-ups</button>',hide,true);
   $('helpDone').onclick=hide;
   $('parentsBtn').onclick=()=>{
     show('For grown-ups','Strada   /   Family play',
-      '<p>All six drivers and all four routes are unlocked. There are no ads, purchases, profiles or chat. Every stage is a fictional closed road.</p>'+
-      '<p>Best times, the current tour and your settings stay on this device. Explorer is a good starting point for younger drivers.</p>'+
+      '<p>All six drivers and all five routes are unlocked. There are no ads, purchases, profiles or chat. Every stage is a fictional closed road.</p>'+
+      '<p>Best times, ghosts, the current tour and your settings stay on this device. Explorer is a good starting point for younger drivers.</p>'+
       (standalone?'<p>This edition works offline. The hosted game also supports private two-player rooms.</p>':
       '<p>Choose Friends in Race setup and share the invitation code only with someone you know. There is no public matching. Online rooms store race positions and expire after 30 minutes. The next room creation clears expired rooms.</p>')+
       '<p>Strada uses original characters and artwork. Barlow Condensed is provided under the SIL Open Font License.</p>'+
@@ -228,7 +232,8 @@ function help(){
     $('eraseTimes').onclick=()=>{
       try{
         Object.keys(localStorage).filter(k=>k.startsWith('strada-best-')).forEach(k=>localStorage.removeItem(k));
-        $('eraseTimes').textContent='Best times cleared';
+        localStorage.removeItem('strada-'+GHOST_ARCHIVE);
+        $('eraseTimes').textContent='Best times and ghosts cleared';
       }catch{$('eraseTimes').textContent='Storage unavailable';}
     };
   };
@@ -363,7 +368,10 @@ function startRace(opts){
   renderer.resetMotion();syncCamera();
   const t=performance.now();
   const track=buildTrack(opts.stage);
-  race={opts,ai,track,state:startDriver(room?(room.slot===1?-.46:.46):opts.traffic===1?.46:rivals?-.46:0),
+  const state=startDriver(room?(room.slot===1?-.46:.46):opts.traffic===1?.46:rivals?-.46:0);
+  const trial=opts.mode===0;
+  race={opts,ai,track,state,ghost:trial?lookupGhost(read(GHOST_ARCHIVE,[]),ghostKey(opts),track.length*SEGMENT):null,
+    ghostRecord:trial?new GhostRecorder(state):null,
     count:3,clock:0,last:t,paused:false,finished:false,prevCount:0,position:ai.length||1,
     effect:'',effectUntil:0,notice:'',noticeUntil:0,speaker:null,chatAfter:5,contacts:new Set(),highlights:new RaceHighlights(),moments:new Set(),traffic:opts.traffic===1&&!room?createTraffic(track,opts.stage):null,roadCars:[]};
   layout();
@@ -510,8 +518,20 @@ function runFrame(now,r){
     bend:!waiting&&!recovery&&r.count<-.65?cornerNote(r.track,r.state.distance,r.state.speed,r.opts.weather):null,
     countdown:waiting?String(tick):r.count>-.65?'VIA!':''};
   const others=room?remote:r.roadCars.length?[...r.ai,...r.roadCars]:r.ai;
-  if(!waiting){r.highlights.sample(r.clock,r.state,others,r.moments);r.moments.clear();}
-  renderer.render(r.state,{...r.opts,view,brake:inp.brake},r.track,others,r.clock);
+  if(!waiting){
+    r.highlights.sample(r.clock,r.state,others,r.moments);r.moments.clear();
+    r.ghostRecord?.capture(r.state);
+  }
+  const ghostVisible=r.opts.ghost===1||((r.opts.ghost??0)===0&&!display.touch);
+  let rivalGhost=null;
+  if(!waiting&&r.ghost&&ghostVisible){
+    if(r.state.distance>1200)display.ghostDelta=ghostSplit(r.ghost,r.state.distance,r.state.elapsed);
+    const candidate=ghostAt(r.ghost,r.state.elapsed,r.opts.car);
+    // Avoid painting the ghost over the player's car on the grid or during
+    // an exact overlap. It's visual only and never enters physics or results.
+    if(candidate&&(Math.abs(candidate.distance-r.state.distance)>330||Math.abs(candidate.x-r.state.x)>.35))rivalGhost=candidate;
+  }
+  renderer.render(r.state,{...r.opts,view,brake:inp.brake},r.track,rivalGhost?[...others,rivalGhost]:others,r.clock);
   drawHUD(renderer.ctx,renderer.w,renderer.h,r.state,r.opts,r.track,others,art.crew,display);
   if(r.finished){finish();return;}
   frameId=requestAnimationFrame(frame);
@@ -525,6 +545,14 @@ function finish(){
   const order=raceOrder(ai,s,o.car),pos=order.indexOf(o.car)+1;
   let title=ai.length?place(pos)+' place!':!room&&s.elapsed<old?'New best time!':'Finish line!';
   let summary='',done=false;
+  if(race.ghostRecord){
+    const end=race.track.length*SEGMENT,data=race.ghostRecord.finish(s,end);
+    const archive=read(GHOST_ARCHIVE,[]),next=data&&saveGhostBest(archive,ghostKey(o),data,end);
+    if(next)summary=save(GHOST_ARCHIVE,next)?
+      '<p id="ghostSaved">Ghost saved for your next run with these settings.</p>':
+      '<p>Your ghost could not be saved to this browser.</p>';
+    else if(race.ghost)summary='<p>Ghost best: '+formatTime(race.ghost.time)+'</p>';
+  }
   if(o.mode===3){
     cup=nextRound(cup,order);
     done=cup.round===4;
