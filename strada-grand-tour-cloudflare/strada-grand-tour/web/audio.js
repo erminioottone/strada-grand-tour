@@ -20,7 +20,12 @@ export class Sound {
       const noise=ctx.createBufferSource();noise.buffer=buf;noise.loop=true;
       this.wind=ctx.createGain();this.wind.gain.value=0;
       const band=ctx.createBiquadFilter();band.type='bandpass';band.frequency.value=1080;
-      noise.connect(band);band.connect(this.wind);this.wind.connect(ctx.destination);noise.start();
+      noise.connect(band);band.connect(this.wind);this.wind.connect(ctx.destination);
+      this.tire=ctx.createGain();this.tire.gain.value=0;
+      this.tireBand=ctx.createBiquadFilter();this.tireBand.type='bandpass';
+      this.tireBand.frequency.value=1660;this.tireBand.Q.value=5.1;
+      noise.connect(this.tireBand);this.tireBand.connect(this.tire);this.tire.connect(ctx.destination);
+      noise.start();
     }
     this.enabled=!this.enabled;
     if(this.enabled){this.ctx.resume().catch(()=>{});this.chime(660);}
@@ -49,9 +54,12 @@ export class Sound {
     this.parts.forEach(({osc,multiple})=>osc.frequency.setTargetAtTime(rpm*multiple,t,.052));
     this.motor.gain.setTargetAtTime(.022+v*.025,t,.07);
     this.wind.gain.setTargetAtTime((s.drifting?.115:0)+(s.boosting?.089:0)+v*.017,t,.05);
+    const squeal=s.speed>0&&!s.air&&Number.isFinite(s.tireSqueal)?Math.max(0,Math.min(1,s.tireSqueal)):0;
+    this.tireBand.frequency.setTargetAtTime(1310+560*v+330*squeal,t,.06);
+    this.tire.gain.setTargetAtTime(squeal*.045,t,squeal>.01?.035:.055);
   }
   stop(){
     if(!this.ctx)return;
-    for(const node of [this.motor,this.wind])node.gain.setTargetAtTime(0,this.ctx.currentTime,.04);
+    for(const node of [this.motor,this.wind,this.tire])node.gain.setTargetAtTime(0,this.ctx.currentTime,.04);
   }
 }

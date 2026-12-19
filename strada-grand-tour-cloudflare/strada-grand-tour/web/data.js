@@ -1,3 +1,5 @@
+import {gripCue} from './grip.js';
+
 // Distances stay in the original Worker's units. The renderer uses metres.
 export const SEGMENT = 200;
 export const METRES = 1.65;
@@ -138,6 +140,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   // On low grip, hard power and a fast steering input share the same tire
   // capacity. A gentle lift gives turn-in back without instantly stopping a slide.
   const powerPush=(!d.auto&&gas&&!drift)?(1-weather.grip)*clamp(ratio-.33,0,1)*(snow?.35+Math.abs(s.turn)*.47:.08+Math.abs(s.turn)*.10):0;
+  Object.assign(s,gripCue(s,{load,curve,ratio,powerPush,weightTransfer,steer,outward,offroad}));
   const grip=(drift?(snow?.99:1.17):1-slip*.24+weightTransfer)-powerPush;
 
   const desired=(steer*grip*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
@@ -177,6 +180,16 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
 const CONTACT_LENGTH=452, CONTACT_WIDTH=.307;
 const RIVAL_CLEARANCE=CONTACT_WIDTH+.075;
 const RIVAL_EDGE=.83;
+// The roster order mirrors CARS. These change what a rival chooses, not
+// available power, maximum speed, collision rules, or safety checks.
+export const RIVAL_STYLES=Object.freeze([
+  {name:'Balanced',      look:16,anticipate:.47,inside:.18,setup:.06,passLook:85, wait:30,lineWeight:.22,gap:18},
+  {name:'Quick opener',  look:12,anticipate:.39,inside:.16,setup:.03,passLook:245,wait:0, lineWeight:.13,gap:0},
+  {name:'Late and tidy', look:8, anticipate:.32,inside:.12,setup:.02,passLook:105,wait:84,lineWeight:.29,gap:28},
+  {name:'Patient',       look:26,anticipate:.60,inside:.07,setup:.035,passLook:65,wait:145,lineWeight:.36,gap:90},
+  {name:'Early apex',    look:32,anticipate:.78,inside:.33,setup:.09,passLook:125,wait:54,lineWeight:.46,gap:37},
+  {name:'Wide entry',    look:21,anticipate:.50,inside:.25,setup:.20,passLook:175,wait:42,lineWeight:.24,gap:21},
+].map(style=>Object.freeze(style)));
 export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
   const d=DIFFICULTIES[settings.difficulty], snow=settings.weather===3, wet=settings.weather===1||snow;
   const base=6800*d.speed*CARS[settings.car].pace;
@@ -189,6 +202,12 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
     tickContact(a,dt);
     const k=Math.min(track.length-1,Math.floor(a.distance/SEGMENT));
     const bend=track[k].curve;
+    const style=RIVAL_STYLES[a.car]??RIVAL_STYLES[0];
+    const look=Math.round(style.look*(snow?1.27:wet?1.12:1));
+    const middle=track[Math.min(track.length-1,k+Math.floor(look*.57))].curve;
+    const ahead=track[Math.min(track.length-1,k+look)].curve;
+    const brakeBend=k<13||a.air||a.spinLeft?Math.abs(bend):Math.abs(bend)+
+      Math.max(0,Math.abs(middle*.44+ahead*.56)-Math.abs(bend))*style.anticipate;
     const grid=(a.car-settings.car+CARS.length)%CARS.length-1;
     const surge=Math.sin(state.elapsed*.88+grid*1.83);
     // Keep the existing pace range; passing depends on space, not a speed bonus.
@@ -196,9 +215,13 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
     const challenge=[.014,.021,.024][settings.difficulty];
     const headroom=clamp((7300/base-1)/.14,.28,1);
     const pace=(a.pace-1+challenge)*headroom;
-    const freeSpeed=Math.min(7300,base*(1+pace+surge*.066+pull)*(1-(snow?.072:.035)*Math.abs(bend)));
-    let targetSpeed=freeSpeed;
-    const lane=.48*Math.sin(a.distance/11900+grid*2.7)+bend*.17;
+    const straightSpeed=base*(1+pace+surge*.066+pull);
+    const bendCost=snow?.072:.035;
+    const freeSpeed=Math.min(7300,straightSpeed*(1-bendCost*Math.abs(bend)));
+    let targetSpeed=Math.min(freeSpeed,straightSpeed*(1-bendCost*brakeBend));
+    const entry=Math.sign(ahead)*Math.max(0,Math.abs(ahead)-Math.abs(bend));
+    const lane=clamp(.48*Math.sin(a.distance/11900+grid*2.7)+bend*style.inside-entry*style.setup,
+      -RIVAL_EDGE,RIVAL_EDGE);
     let desired=k<34?a.x:lane;
     a.passHold=Math.max(0,(a.passHold||0)-dt);
     if(k>=13&&!a.air&&!a.spinLeft){
@@ -206,7 +229,7 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
       const lead=traffic.reduce((best,b)=>{
         const gap=b.distance-a.distance;
         const closing=Math.max(0,a.speed-b.speed,freeSpeed-b.speed);
-        const look=clamp(820+closing*(wet?1.40:1.16),1000,3100);
+        const look=clamp(820+style.passLook+closing*(wet?1.40:1.16),1000,3100);
         if(b.source.oncoming||gap<=0||gap>look||b.speed>=Math.max(a.speed,freeSpeed)-90||
           Math.abs(b.x-a.x)>RIVAL_CLEARANCE+.03)return best;
         return !best||gap<best.distance-a.distance?b:best;
@@ -245,10 +268,10 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
       if(!a.passHold&&lead){
         const ahead=lead.distance-a.distance;
         const options=[lead.x-.51,lead.x+.51].map(x=>clamp(x,-RIVAL_EDGE,RIVAL_EDGE));
-        const score=x=>Math.abs(x-a.x)+Math.abs(x-lane)*.22;
+        const score=x=>Math.abs(x-a.x)+Math.abs(x-lane)*style.lineWeight;
         const open=options.sort((x,y)=>score(x)-score(y)).find(x=>
           Math.abs(x-lead.x)>RIVAL_CLEARANCE&&clear(x,lead));
-        if(open!==undefined&&ahead>CONTACT_LENGTH+45){
+        if(open!==undefined&&ahead>CONTACT_LENGTH+45+style.wait){
           a.passTarget=lead.source===state?-1:lead.source.car;
           a.passLane=open;a.passHold=1.35;
           desired=open;
@@ -258,7 +281,7 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
         const ahead=lead.distance-a.distance;
         // Lift early when changing lanes, and tuck in at a safe gap when blocked.
         // On wet roads the cushion is longer and the closing rate is lower.
-        const cushion=snow?1010:wet?830:710;
+        const cushion=(snow?1010:wet?830:710)+style.gap;
         const gapSpeed=lead.speed+(ahead-cushion)*(wet?.70:.86);
         targetSpeed=Math.min(targetSpeed,Math.max(0,gapSpeed));
       }
@@ -346,6 +369,7 @@ function resumeCrash(s){
 }
 function recoverCrash(s,input,d,dt,track,others){
   s.elapsed+=dt;s.drifting=false;s.drafting=false;s.boosting=false;s.pad=0;
+  s.gripWarning=0;s.tireSqueal=0;
   const traffic=s.crash==='traffic';
   if(s.crash==='settling'||traffic){
     s.crashWait=Math.max(0,s.crashWait-dt);

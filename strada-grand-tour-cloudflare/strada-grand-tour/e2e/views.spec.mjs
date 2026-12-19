@@ -162,3 +162,31 @@ test('TV keeps grounded and airborne cars visible through snowy Dolomite highlig
     }finally{await context.close();}
   }
 });
+
+test('the personal ghost renders in all three driving cameras without changing the race HUD',async ({page})=>{
+  await page.goto('/');
+  const visible=await page.evaluate(async()=>{
+    const [{Renderer},{buildTrack,SEGMENT,startDriver},{drawHUD}]=await Promise.all([
+      import('/render.js'),import('/data.js'),import('/hud.js')
+    ]);
+    const panorama=new Image();panorama.src='/media/italia.webp';await panorama.decode();
+    const canvas=document.createElement('canvas'),renderer=new Renderer(canvas,panorama),track=buildTrack(0);
+    const opts={mode:0,car:0,weather:0,stage:0};
+    const s={...startDriver(-.29),distance:74*SEGMENT,speed:3600};
+    const ghost={...startDriver(.1),car:0,personalGhost:true,distance:s.distance+1000,speed:3700};
+    const changed=[];
+    for(const view of [0,1,2]){
+      const draw=others=>{
+        renderer.resetMotion();renderer.render(s,{...opts,view},track,others,1);
+        drawHUD(renderer.ctx,renderer.w,renderer.h,s,opts,track,[],null,{touch:false});
+        return renderer.ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      };
+      const a=draw([]),b=draw([ghost]);
+      let pixels=0;
+      for(let i=0;i<a.length;i+=4)if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>30)pixels++;
+      changed.push(pixels);
+    }
+    return changed;
+  });
+  expect(visible.every(x=>x>50)).toBe(true);
+});

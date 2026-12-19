@@ -160,3 +160,4 @@ legend{font-size:20px;margin-bottom:7px;color:var(--muted)}
 /* The fifth route is a full-width scenic variant on narrow screens. */
 #stageOptions .route:last-child{grid-column:span 2}
 @media(min-width:730px){#stageOptions{grid-template-columns:repeat(5,minmax(0,1fr))}#stageOptions .route:last-child{grid-column:auto}#stageOptions .route strong{font-size:clamp(15px,2.4vw,25px)}}
+#ghostSetup small{display:block;color:var(--muted);margin:-4px 0 11px;font-size:13px}

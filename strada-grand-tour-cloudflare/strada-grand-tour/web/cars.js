@@ -31,7 +31,7 @@ export function drawCar(g,{x,y,depth,focal,car,turn=0,slide=0,angle=0,roll=0,pit
   g.translate(x,y);
   g.rotate(roll);
   g.scale(scale,scale);
-  if(ghost)g.globalAlpha*=.78;
+  if(ghost)g.globalAlpha*=ghost==='personal'?.43:.78;
   const cp=Math.cos(pitch),sp=Math.sin(pitch);
   const P=tvPose?(u,v,w)=>{
     u*=wide;v*=high;w*=len;

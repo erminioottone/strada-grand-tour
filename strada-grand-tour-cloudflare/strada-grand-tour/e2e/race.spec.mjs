@@ -10,7 +10,7 @@ async function instrumentRace(page){
     await route.fulfill({response,body:source.replace(marker,marker+`
       const test=window.stradaTest??={};
       test.state={stage:r.opts.stage,weather:r.opts.weather,mode:r.opts.mode,
-        difficulty:r.opts.difficulty,count:r.count,time:r.clock,distance:r.state.distance,
+        difficulty:r.opts.difficulty,count:r.count,time:r.clock,distance:r.state.distance,ghostTime:r.ghost?.time??null,
         oncoming:r.roadCars?.map(c=>({id:c.trafficId,distance:c.distance}))||[],
         spinning:r.state.spinLeft>0,crash:r.state.crash??null,speed:r.state.speed,x:r.state.x};
       if(test.finishOnce&&r.count<=0){
@@ -35,6 +35,11 @@ async function instrumentRace(page){
           speed:2600,cruise:2600,phase:0,x:-.53}];
         r.traffic.nextAt=r.traffic.finish;
         for(let i=0;i<r.ai.length;i++)r.ai[i].distance=61000+i*900;
+      }
+      if(test.gripOnce&&r.count<=0){
+        test.gripOnce=false;
+        const bend=r.track.findIndex((s,i)=>i>100&&s.curve>1.3);
+        Object.assign(r.state,{x:0,distance:bend*SEGMENT,speed:5700,turn:.70,air:0,jump:0});
       }
       if(test.dropFrame){test.dropFrame=false;throw new Error('Test renderer failure');}
       if(test.crashOnce&&r.count<=0){
@@ -286,3 +291,70 @@ for(const difficulty of ['Explorer','Touring','Racer']){
     expect(errors).toEqual([]);
   });
 }
+
+test('Time Trial records a ghost, tracks its live split, and respects Off',async ({page})=>{
+  const errors=[];
+  page.on('pageerror',error=>errors.push(String(error)));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.addInitScript(()=>{
+    window.ghostHUD=[];
+    const original=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+      if(this.canvas.id==='gameCanvas'&&/^PB [−+±]/.test(String(text))){
+        window.ghostHUD.push(text);
+        if(window.ghostHUD.length>10)window.ghostHUD.shift();
+      }
+      return original.call(this,text,...args);
+    };
+  });
+  await instrumentRace(page);
+  await page.goto('/');
+  const start=async off=>{
+    await page.locator('#setupBtn').click();
+    await page.locator('#modeOptions').getByRole('button',{name:'Time trial'}).click();
+    if(off)await page.locator('#ghostOptions').getByRole('button',{name:'Off',exact:true}).click();
+    await page.locator('#driveSetup').click();
+  };
+  const state=()=>page.evaluate(()=>window.stradaTest?.state);
+  await start(false);
+  await expect.poll(async()=> (await state())?.distance??0,{timeout:8000,intervals:[100]}).toBeGreaterThan(1700);
+  expect((await state()).ghostTime).toBeNull();
+  await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
+  await expect(page.locator('#ghostSaved')).toBeVisible();
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('strada-ghost-v1')).length)).toBe(1);
+  await page.locator('#againBtn').click();
+  await expect.poll(async()=> (await state())?.ghostTime??0).toBeGreaterThan(0);
+  await expect.poll(()=>page.evaluate(()=>window.ghostHUD.length),{timeout:8000,intervals:[100]}).toBeGreaterThan(0);
+  await page.locator('#pauseBtn').click();
+  await page.locator('#quitRace').click();
+  await start(true);
+  await page.evaluate(()=>{window.ghostHUD=[];});
+  await expect.poll(async()=> (await state())?.distance??0,{timeout:8000,intervals:[100]}).toBeGreaterThan(2200);
+  expect(await page.evaluate(()=>window.ghostHUD.length)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('the snowy Dolomite hairpin gives a visible low-grip warning on turn-in',async ({page})=>{
+  await page.addInitScript(()=>{
+    window.gripSeen=false;
+    const original=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+      if(this.canvas.id==='gameCanvas'&&String(text).startsWith('LOW GRIP'))window.gripSeen=true;
+      return original.call(this,text,...args);
+    };
+  });
+  await instrumentRace(page);
+  await page.goto('/');
+  await page.locator('#setupBtn').click();
+  await page.getByRole('button',{name:'Cortina → Falzarego'}).click();
+  await page.locator('#weatherOptions').getByRole('button',{name:'Snow'}).click();
+  await page.locator('#modeOptions').getByRole('button',{name:'Time trial'}).click();
+  await page.locator('#difficultyOptions').getByRole('button',{name:'Touring'}).click();
+  await page.locator('#driveSetup').click();
+  await expect.poll(()=>page.evaluate(()=>window.stradaTest?.state.count??3)).toBeLessThan(-.8);
+  await page.keyboard.down('d');
+  try{
+    await page.evaluate(()=>{window.stradaTest.gripOnce=true;});
+    await expect.poll(()=>page.evaluate(()=>window.gripSeen)).toBe(true);
+  }finally{await page.keyboard.up('d');}
+});

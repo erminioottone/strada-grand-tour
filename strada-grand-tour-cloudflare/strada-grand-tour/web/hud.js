@@ -81,6 +81,13 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
   const timerY=Math.max(22,((display.pauseBottom||0)+5)/zoom);
   tile(g,w-compactWidth(compact),timerY,compact?129:161,54);
   label(g,formatTime(s.elapsed),w-(compact?147:168),timerY+26,compact?30:37,'white','center');
+  if(Number.isFinite(display.ghostDelta)){
+    const delta=display.ghostDelta;
+    const x=w-compactWidth(compact),y=timerY+57;
+    const sign=Math.abs(delta)<.05?'±':delta<0?'−':'+';
+    tile(g,x+5,y,compact?123:153,27,'#0c2940e8');
+    label(g,'PB '+sign+Math.abs(delta).toFixed(1)+'s',x+(compact?66:80),y+13,18,delta<=0?'#99ebf5':'#ffdba2','center');
+  }
   const boostWidth=touch?Math.min(219,w*.26):Math.min(300,w*.31);
   const bx=(w-boostWidth)*.5,by=h-(touch?53:64);
   tile(g,bx-16,by-4,boostWidth+32,38);
@@ -109,6 +116,14 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
     const y=touch?by-101:h-190;
     tile(g,touch?w/2-83:24,y,166,32,'#522914ec');
     label(g,'ONCOMING',touch?w/2:103,y+16,20,'#ffe085','center');
+  }
+  if(s.gripWarning>=.08&&!display.countdown&&!s.crash&&!s.air){
+    const x=touch?w/2-92:w-220,y=touch?by-(hazard?140:105):h-136;
+    const strength=clamp(s.gripWarning,0,1);
+    tile(g,x,y,185,28,'#432a20ee');
+    g.fillStyle=strength>.57?'#ff8e5c':'#ffe071';
+    g.fillRect(x+12,y+23,Math.max(7,155*strength),2);
+    label(g,'LOW GRIP  •  LIFT',x+94,y+11,17,'#ffe7ac','center');
   }
   if(!touch){
     tile(g,w-220,h-98,188,68);

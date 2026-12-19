@@ -378,11 +378,11 @@ export class Renderer {
         const cockpitTraffic=other.oncoming&&settings.view===2;
         if(x< -size*2||x>W+size*2||(cockpitTraffic&&(y< -size*2.7||y>H+size*2.7)))continue;
         const cockpitRay=cockpitTraffic?{x:(x-W*.5)/pt.focal,y:(y-cam.horizon)/pt.focal}:null;
-        oval(g,x,y+size*(air+.075),size*1.4,size*.59,'#140f295e');
+        if(!other.personalGhost)oval(g,x,y+size*(air+.075),size*1.4,size*.59,'#140f295e');
         drawCar(g,{x,y,depth,focal:pt.focal,car:other.car,angle:pt.dir+(other.oncoming?Math.PI:0),turn:other.turn||0,
-          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.online,civilian:other.oncoming,cockpitRay});
+          speed:other.speed,spin:other.distance*.022,headingImpact:contactView(other),clock,ghost:other.personalGhost?'personal':other.online,civilian:other.oncoming,cockpitRay});
         if(!overhead&&!other.oncoming&&pt.depth<36&&pt.depth>9){
-          const color=CARS[other.car].color;
+          const color=other.personalGhost?'#90e9ff':CARS[other.car].color;
           const h=pt.size*2.35;
           polygon(g,'#112038',[ [x-10,y-h-10],[x+10,y-h-10],[x,y-h+1] ]);
           polygon(g,color,[ [x-7,y-h-9],[x+7,y-h-9],[x,y-h-2] ]);
@@ -413,8 +413,8 @@ export class Renderer {
       used.push([rx,ry]);
       const car=CARS[o.car];
       g.fillStyle='#10213bdc';g.fillRect(rx-11,ry-8,22,15);
-      g.fillStyle=car.color;g.fillRect(rx-11,ry-8,3,15);
-      g.fillStyle='#fff';g.fillText(o.oncoming?'!':car.no,rx+1,ry);
+      g.fillStyle=o.personalGhost?'#90e9ff':car.color;g.fillRect(rx-11,ry-8,3,15);
+      g.fillStyle='#fff';g.fillText(o.personalGhost?'PB':o.oncoming?'!':car.no,rx+1,ry);
     }
   }
   player(cam,state,track,settings,clock){
