@@ -4,7 +4,7 @@ import {CARS,STAGES,WEATHER,DIFFICULTIES,SEGMENT,POINTS,buildTrack,startDriver,s
 import {conditionAt,conditionLabel,dynamicEnabled,surfaceAt} from '../web/conditions.js';
 import {driverTuning,setupSuffix} from '../web/tuning.js';
 import {ghostKey} from '../web/ghost.js';
-import {startTour,normalizeTour,tourOptions,finishLeg,tourMedal,readTrophies,awardTrophy} from '../web/tour.js';
+import {startTour,normalizeTour,loadTour,saveTour,TOUR_STORAGE,LEGACY_TOUR_STORAGE,tourOptions,finishLeg,tourMedal,readTrophies,awardTrophy} from '../web/tour.js';
 
 const settings={car:0,stage:0,weather:0,difficulty:1,mode:1,tyres:0,suspension:0,dynamic:0,traffic:0};
 test('five Italian route legs, saved setup, standings and trophies are deterministic and bounded',()=>{
@@ -116,4 +116,29 @@ test('all 120 changing-condition Explorer races finish at bounded speed with dif
     assert.ok(s.distance===end&&s.elapsed<150&&s.maxSpeed<=6800,JSON.stringify(opts));checked++;
   }
   assert.equal(checked,120);
+});
+
+test('a championship save slot cannot be overwritten by rollback-era four-stage storage',()=>{
+  const keys=new Map();
+  const storage={getItem:k=>keys.get(k)??null,setItem:(k,v)=>keys.set(k,v)};
+  const original={round:2,car:3,difficulty:1,weather:1,scores:POINTS.map(n=>n*2),standing:[0,1,2,3,4,5]};
+  assert.equal(loadTour(storage),null); // no prior tour: eligible for a real first migration
+  assert.ok(!keys.has(TOUR_STORAGE));
+  keys.set(LEGACY_TOUR_STORAGE,JSON.stringify(original));
+  const migrated=loadTour(storage);
+  assert.equal(migrated.total,4);assert.equal(migrated.round,2);
+  assert.deepEqual(JSON.parse(keys.get(TOUR_STORAGE)),migrated);
+  const resumed=finishLeg(migrated,[3,1,2,0,4,5],92);
+  assert.ok(saveTour(storage,resumed));
+  // An old build can update its original copy, but never changes our slot.
+  keys.set(LEGACY_TOUR_STORAGE,JSON.stringify({...original,round:0,scores:CARS.map(()=>0)}));
+  assert.deepEqual(loadTour(storage),resumed);
+  let newCup=startTour({...settings,car:2});
+  for(let i=0;i<4;i++)newCup=finishLeg(newCup,[2,1,0,3,4,5],60+i);
+  assert.ok(saveTour(storage,newCup));
+  assert.equal(loadTour(storage).round,4);assert.equal(loadTour(storage).total,5);
+  assert.ok(saveTour(storage,null));
+  assert.equal(keys.get(TOUR_STORAGE),'null');assert.equal(loadTour(storage),null);
+  keys.set(TOUR_STORAGE,'bad data');
+  assert.equal(loadTour(storage),null); // malformed new slot never resurrects legacy
 });

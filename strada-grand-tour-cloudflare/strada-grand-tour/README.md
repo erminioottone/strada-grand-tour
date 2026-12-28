@@ -10,7 +10,7 @@ The project lives in `strada-grand-tour-cloudflare/strada-grand-tour`. Run the f
 | --- | --- |
 | Rivals | Race five computer drivers on a stage of your choice. |
 | Time trial | Improve your best time for this driver, stage, difficulty and weather. |
-| Grand Tour | Carry one driver through five classic Italian road stages, from Lake Garda to the Dolomite switchbacks. The route passport, standings and points save after each stage; finish to earn a medal in the local trophy cabinet. Existing four-stage tours can still be finished. |
+| Grand Tour | Carry one driver through five classic Italian road stages, from Lake Garda to the Dolomite switchbacks. The route passport, standings and points save after each stage; finish to earn a medal in the local trophy cabinet. Existing four-stage tours can still be finished. The first valid legacy save is copied into a separate championship slot, so reverting temporarily to an older build cannot replace your newer progress. Finishing or deliberately restarting the tour leaves an empty newer slot rather than reviving a stale save. |
 | Friends | Race one invited friend on the hosted version. The host chooses the stage, weather and difficulty. |
 
 A Grand Tour awards 12, 9, 7, 5, 3 and 1 point by finishing position. The most recent finish breaks ties. Resume the current tour from the main menu. Changing Quick Race settings leaves an existing tour intact. A new tour locks the selected driver, difficulty, weather, traffic, tyres, suspension and road-condition choice for all five stages. Quitting/restarting a stage does not discard completed legs; starting a new tour asks for confirmation. The trophy cabinet retains the twelve latest completed tours on the device, including podium medals and finisher awards.

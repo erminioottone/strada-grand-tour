@@ -9,7 +9,7 @@ import {RaceHighlights,REPLAY_LABELS,replayFrame} from './replay.js';
 import {createTraffic,updateTraffic} from './traffic.js';
 import {conditionAt,conditionLabel,dynamicEnabled} from './conditions.js';
 import {TYRES,SUSPENSION,DRIVER_FEEL,setupSuffix} from './tuning.js';
-import {TOUR_ARCHIVE,startTour,normalizeTour,tourOptions,finishLeg,tourMedal,readTrophies,awardTrophy} from './tour.js';
+import {TOUR_ARCHIVE,startTour,loadTour,saveTour,tourOptions,finishLeg,tourMedal,readTrophies,awardTrophy} from './tour.js';
 import {GHOST_ARCHIVE,GhostRecorder,ghostKey,lookupGhost,saveGhostBest,ghostAt,ghostSplit} from './ghost.js';
 
 const $=id=>document.getElementById(id);
@@ -35,7 +35,8 @@ function compatibleFriends(){
   if(config.mode===2){if(config.stage>=4)config.stage=3;if(config.weather>=3)config.weather=1;}
 }
 compatibleFriends();
-let cup=normalizeTour(read('tour-v1'));
+const tourStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
+let cup=loadTour(tourStorage);
 let trophies=readTrophies(read(TOUR_ARCHIVE,[]));
 let race=null,room=null,renderer,frameId,hot='',art,dialogClose,toastTimer;
 const views=['Chase','Overhead','Cockpit'];
@@ -262,7 +263,7 @@ function standings(c){
     <b>${CARS[id].name}${id===c.car?' · You':''}</b><span class="rank">${c.scores[id]} pts</span></div>`).join('')+'</div>';
 }
 function startRound(){
-  if(!cup){cup=startTour(config);save('tour-v1',cup);}
+  if(!cup){cup=startTour(config);saveTour(tourStorage,cup);}
   startRace(tourOptions(cup));
 }
 function passport(c){
@@ -293,7 +294,7 @@ function tour(){
   if(cup)$('resetTour').onclick=()=>{
     show('Restart the tour?','Grand Tour','<p>Starting again clears the points from this tour. Your best times and earned trophies stay saved.</p>'+
       actions(secondary('cancelTour','Keep tour'),primary('confirmTour','Restart')),tour);
-    $('cancelTour').onclick=tour;$('confirmTour').onclick=()=>{cup=null;save('tour-v1',null);home();tour();};
+    $('cancelTour').onclick=tour;$('confirmTour').onclick=()=>{cup=null;saveTour(tourStorage,null);home();tour();};
   };
 }
 $('cupBtn').onclick=tour;
@@ -607,7 +608,7 @@ function finish(){
         (kept?'Saved in your trophy cabinet':'Trophy available until this page is closed')+'</small></div>'+summary;
       cup=null;
     }
-    if(!save('tour-v1',cup)&&!done)summary+='<p>Tour progress is available until this page is closed.</p>';
+    if(!saveTour(tourStorage,cup)&&!done)summary+='<p>Tour progress is available until this page is closed.</p>';
   }
   const facts='<div class="driver-result"><i class="portrait" '+avatar(o.car)+'></i><div><h3>'+CARS[o.car].name+'</h3><span>'+STAGES[o.stage].name+'</span></div></div>'+
     '<div class="stats"><div><small>Your time</small><span class="score">'+formatTime(s.elapsed)+'</span></div>'+

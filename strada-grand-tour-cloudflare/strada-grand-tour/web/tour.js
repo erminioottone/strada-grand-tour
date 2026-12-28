@@ -2,6 +2,28 @@ import {CARS,STAGES,POINTS,WEATHER,DIFFICULTIES,nextRound} from './data.js';
 import {setupIndex,TYRES,SUSPENSION} from './tuning.js';
 
 export const TOUR_ARCHIVE='trophies-v1';
+// This key is independent of the four-stage build's save slot, even for
+// migrated four-stage tours. A rollback must not corrupt the newer game.
+export const TOUR_STORAGE='strada-tour-v2', LEGACY_TOUR_STORAGE='strada-tour-v1';
+const decodeTour=raw=>{
+  try{return normalizeTour(JSON.parse(raw));}catch{return null;}
+};
+export function loadTour(storage){
+  try{
+    const current=storage.getItem(TOUR_STORAGE);
+    // 'null' is an intentional empty slot after finishing or restarting.
+    // Once present, this slot remains authoritative even if malformed;
+    // never fall back to a potentially stale rollback-era save.
+    if(current!==null)return decodeTour(current);
+    const legacy=decodeTour(storage.getItem(LEGACY_TOUR_STORAGE));
+    if(legacy)saveTour(storage,legacy);
+    return legacy;
+  }catch{return null;}
+}
+export function saveTour(storage,cup){
+  try{storage.setItem(TOUR_STORAGE,JSON.stringify(cup));return true;}catch{return false;}
+}
+
 const count=(v,n)=>Number.isInteger(v)&&v>=0&&v<n;
 export function startTour(config){
   return {version:2,total:STAGES.length,round:0,car:config.car,weather:config.weather,difficulty:config.difficulty,

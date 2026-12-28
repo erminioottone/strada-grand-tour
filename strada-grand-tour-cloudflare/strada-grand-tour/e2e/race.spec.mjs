@@ -386,7 +386,7 @@ test('Grand Tour passport survives reload and cancellation, completes five stage
   await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
   await expect(page.locator('#againBtn')).toBeVisible();
   await expect(page.locator('#againBtn')).toHaveText(/Next stage/);
-  const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('strada-tour-v1')));
+  const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('strada-tour-v2')));
   expect(await saved()).toMatchObject({round:1,car:5,total:5,dynamic:1,tyres:1,suspension:1});
   await page.locator('#garageBtn').click();
   await page.reload();
@@ -413,6 +413,7 @@ test('Grand Tour passport survives reload and cancellation, completes five stage
   }
   await expect(page.locator('#earnedTrophy')).toContainText('Saved in your trophy cabinet');
   expect(await saved()).toBeNull();
+  expect(await page.evaluate(()=>localStorage.getItem('strada-tour-v2'))).toBe('null');
   const earned=await page.evaluate(()=>JSON.parse(localStorage.getItem('strada-trophies-v1')));
   expect(earned[0]).toMatchObject({car:5,place:1,points:60,total:5});
   await page.locator('#garageBtn').click();await page.reload();await page.locator('#cupBtn').click();
@@ -457,5 +458,38 @@ test('changing road conditions are visible in every driving camera, pause and re
   await page.locator('#watchHighlights').click();
   await expect(page.locator('#race')).toHaveAttribute('data-camera','tv');
   await page.getByRole('button',{name:'Skip highlights'}).click();
+  expect(errors).toEqual([]);
+});
+
+
+test('legacy tour migration, rollback save writes and intentional restart preserve the newer slot',async ({page})=>{
+  const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  const old={round:2,car:3,difficulty:1,weather:1,scores:[24,18,14,10,6,2],standing:[0,1,2,3,4,5]};
+  await page.goto('/');
+  await page.evaluate(c=>localStorage.setItem('strada-tour-v1',JSON.stringify(c)),old);
+  await page.reload();await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 3 of 4');
+  const current=()=>page.evaluate(()=>localStorage.getItem('strada-tour-v2'));
+  expect(JSON.parse(await current())).toMatchObject({total:4,round:2,car:3});
+  await page.locator('#resetTour').click();await page.locator('#confirmTour').click();
+  // Explicit restart is authoritative even though the old slot still exists.
+  expect(await current()).toBe('null');
+  await page.reload();await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 1 of 5');
+  const fifth={version:2,total:5,round:4,car:5,weather:1,difficulty:1,tyres:2,suspension:1,dynamic:1,traffic:1,
+    scores:[36,28,20,12,4,48],standing:[5,0,1,2,3,4],legs:Array.from({length:4},(_,stage)=>({stage,place:1,time:90+stage}))};
+  await page.evaluate(c=>localStorage.setItem('strada-tour-v2',JSON.stringify(c)),fifth);
+  await page.reload();await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 5 of 5');
+  // Simulate the old build starting a brand new four-leg tour after rollback.
+  const legacyStart={round:0,car:0,weather:0,difficulty:0,scores:[0,0,0,0,0,0],standing:[0,1,2,3,4,5]};
+  await page.evaluate(c=>localStorage.setItem('strada-tour-v1',JSON.stringify(c)),legacyStart);
+  await page.reload();await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 5 of 5');
+  expect(JSON.parse(await current())).toEqual(fifth);
+  await page.locator('#resetTour').click();await page.locator('#confirmTour').click();
+  await page.reload();await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 1 of 5');
+  expect(await current()).toBe('null');
   expect(errors).toEqual([]);
 });
