@@ -1,6 +1,8 @@
+import {setupSuffix} from './tuning.js';
+
 const STEP=125, STRIDE=8, MAX=2881, LIMIT=8;
 export const GHOST_ARCHIVE='ghost-v1';
-export const ghostKey=opts=>[opts.stage,opts.car,opts.weather,opts.difficulty,opts.traffic===1?1:0].join(':');
+export const ghostKey=opts=>[opts.stage,opts.car,opts.weather,opts.difficulty,opts.traffic===1?1:0].join(':')+setupSuffix(opts);
 const quant=(n,scale)=>Math.round((n||0)*scale);
 export class GhostRecorder{
   constructor(state){

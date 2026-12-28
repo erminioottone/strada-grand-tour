@@ -1,4 +1,4 @@
-import {CARS,RIVAL_STYLES,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,nextRound,formatTime,resolveContacts,cornerNote} from './data.js';
+import {CARS,RIVAL_STYLES,STAGES,WEATHER,DIFFICULTIES,MODES,POINTS,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics,updateRivals,raceOrder,formatTime,resolveContacts,cornerNote} from './data.js';
 import {Renderer} from './render.js';
 import {drawMenu} from './menu.js';
 import {drawHUD,place} from './hud.js';
@@ -7,6 +7,9 @@ import {controls} from './controls.js';
 import {FriendRace} from './friends.js';
 import {RaceHighlights,REPLAY_LABELS,replayFrame} from './replay.js';
 import {createTraffic,updateTraffic} from './traffic.js';
+import {conditionAt,conditionLabel,dynamicEnabled} from './conditions.js';
+import {TYRES,SUSPENSION,DRIVER_FEEL,setupSuffix} from './tuning.js';
+import {TOUR_ARCHIVE,startTour,normalizeTour,tourOptions,finishLeg,tourMedal,readTrophies,awardTrophy} from './tour.js';
 import {GHOST_ARCHIVE,GhostRecorder,ghostKey,lookupGhost,saveGhostBest,ghostAt,ghostSplit} from './ghost.js';
 
 const $=id=>document.getElementById(id);
@@ -23,19 +26,17 @@ function save(key,value){
   }catch{return false;}
 }
 const valid=(n,len)=>Number.isInteger(n)&&n>=0&&n<len;
-const config={car:0,stage:0,difficulty:0,weather:0,mode:1,traffic:0,ghost:0};
+const config={car:0,stage:0,difficulty:0,weather:0,mode:1,traffic:0,ghost:0,tyres:0,suspension:0,dynamic:0};
 const stored=read('settings',{});
-for(const [key,n] of Object.entries({car:CARS.length,stage:STAGES.length,weather:WEATHER.length,difficulty:DIFFICULTIES.length,mode:standalone?2:3,traffic:2,ghost:3})){
+for(const [key,n] of Object.entries({car:CARS.length,stage:STAGES.length,weather:WEATHER.length,difficulty:DIFFICULTIES.length,mode:standalone?2:3,traffic:2,ghost:3,tyres:TYRES.length,suspension:SUSPENSION.length,dynamic:2})){
   if(valid(stored[key],n))config[key]=stored[key];
 }
 function compatibleFriends(){
   if(config.mode===2){if(config.stage>=4)config.stage=3;if(config.weather>=3)config.weather=1;}
 }
 compatibleFriends();
-let cup=read('tour-v1');
-if(!cup||!valid(cup.round,4)||!valid(cup.car,6)||!valid(cup.difficulty,3)||!valid(cup.weather,WEATHER.length)||
-   !Array.isArray(cup.scores)||cup.scores.length!==6||!cup.scores.every(n=>valid(n,49))||
-   !Array.isArray(cup.standing)||new Set(cup.standing).size!==6||cup.standing.length!==6||!cup.standing.every(n=>valid(n,6)))cup=null;
+let cup=normalizeTour(read('tour-v1'));
+let trophies=readTrophies(read(TOUR_ARCHIVE,[]));
 let race=null,room=null,renderer,frameId,hot='',art,dialogClose,toastTimer;
 const views=['Chase','Overhead','Cockpit'];
 const REPLAY_VIEW=3;
@@ -142,21 +143,34 @@ $('fullscreenBtn').onclick=async()=>{
   }catch{toast('Full screen is unavailable here.');}
 };
 document.addEventListener('fullscreenchange',home);
+function choices(key,title,items){
+  return '<fieldset><legend>'+title+'</legend><div class="choices" id="'+key+'Options" data-key="'+key+'">'+
+    items.map((item,i)=>'<button data-value="'+i+'">'+item.name+'</button>').join('')+'</div></fieldset>';
+}
 function garage(){
   const cars=CARS.map((c,i)=>`<button class="driver" data-id="${i}" aria-label="Choose ${c.name}">
     <i ${avatar(i)}></i><strong>${c.name}</strong><span>#${c.no}</span></button>`).join('');
   show('Choose your driver','Garage   /   All six unlocked',
     '<div class="roster" id="carOptions">'+cars+'</div><div class="driver-info" id="driverInfo" aria-live="polite"></div>'+
+    '<section class="garage-setup"><h3>Touring setup</h3><div class="group">'+
+    choices('tyres','Tyres',TYRES)+choices('suspension','Suspension',SUSPENSION)+'</div><p class="hint" id="tuningHelp"></p></section>'+
     actions(secondary('garageBack','Main menu'),primary('driveCar',config.mode===2?'Play together':'Race now')),hide,true);
   function details(){
     for(const b of $('carOptions').children)pressed(b,+b.dataset.id===config.car);
-    const c=CARS[config.car];
+    const c=CARS[config.car],feel=DRIVER_FEEL[config.car];
     const meter=(title,value)=>`<div class="bar">${title}<b><i style="width:${value}%"></i></b></div>`;
     $('driverInfo').innerHTML='<div><h3>'+c.name+' · '+c.role+'</h3><p>“'+c.line+'”</p><p>Rival style: '+RIVAL_STYLES[config.car].name+'</p></div><div>'+
-      meter('Speed',Math.round(54+310*(c.pace-.9)))+meter('Handling',Math.round(55+129*(c.grip-.88)))+
-      meter('Recharge',Math.round(60+128*(c.charge-.92)))+'</div>';
+      meter('Speed',Math.round(54+310*(c.pace-.9)))+meter('Grip',Math.round(55+129*(c.grip-.88)))+
+      meter('Acceleration',Math.round(63+180*(feel.accel-1)))+meter('Braking',Math.round(63+180*(feel.brake-1)))+
+      meter('Drift',Math.round(62+180*(feel.drift-1)))+'</div>';
+    for(const key of ['tyres','suspension'])for(const b of $(key+'Options').children){
+      pressed(b,+b.dataset.value===config[key]);b.disabled=config.mode===2;
+    }
+    $('tuningHelp').textContent=config.mode===2?'Friends uses the original shared setup. Your solo touring setup is saved.':
+      TYRES[config.tyres].desc+' '+SUSPENSION[config.suspension].desc;
   }
   for(const b of $('carOptions').children)b.onclick=()=>{choose('car',+b.dataset.id);details();};
+  for(const key of ['tyres','suspension'])for(const b of $(key+'Options').children)b.onclick=()=>{choose(key,+b.dataset.value);details();};
   details();$('garageBack').onclick=hide;$('driveCar').onclick=quickRace;
 }
 function pressed(b,val){
@@ -177,6 +191,7 @@ function setup(){
     group('mode','Race mode',MODES.slice(0,standalone?2:3))+'</div>'+
     '<div class="group">'+group('difficulty','Difficulty',DIFFICULTIES.map(d=>d.name))+
     group('traffic','Oncoming traffic',['Off','On'])+'</div>'+
+    group('dynamic','Road conditions',['Fixed','Changing'])+'<small>Changing: weather fronts, wet patches and gravel sections appear at fixed locations. Available in solo races.</small>'+
     '<div id="ghostSetup">'+group('ghost','Time Trial ghost',['Auto','On','Off'])+'<small>Auto shows your ghost and split on desktop, with a clear road on touchscreens.</small></div>'+
     '<p class="hint" id="difficultyHelp"></p>'+actions(secondary('setupBack','Main menu'),primary('driveSetup','Race now')),hide,true);
   function details(){
@@ -185,13 +200,13 @@ function setup(){
       for(const b of list.children){
         const {key}=list.dataset, value=+b.dataset.value;
         pressed(b,value===config[key]);
-        b.disabled=config.mode===2&&((key==='stage'&&value>=4)||(key==='weather'&&value>=3)||key==='traffic');
+        b.disabled=config.mode===2&&((key==='stage'&&value>=4)||(key==='weather'&&value>=3)||key==='traffic'||key==='dynamic');
       }
     }
     const s=STAGES[config.stage];
     $('routeInfo').innerHTML='<b>'+s.name+'</b> · '+s.desc;
     $('difficultyHelp').textContent=DIFFICULTIES[config.difficulty].help+
-      (config.mode===2?' Snow, Dolomite Switchbacks and traffic are available in solo races.':
+      (config.mode===2?' Snow, Dolomite Switchbacks, traffic and changing road conditions are available in solo races.':
         config.traffic?' Keep right when you see oncoming traffic on the radar.':
         config.weather===3?' Snow reduces braking and corner grip. Lift early and steer gently.':'');
     $('driveSetup').textContent=['Start time trial  ›','Race rivals  ›','Play together  ›'][config.mode];
@@ -217,13 +232,15 @@ function help(){
       <div><b>After a big crash</b>Explorer returns your car to a clear lane automatically. In Touring and Racer, steer toward the road, then accelerate. The race clock keeps running.</div>
       <div><b>Chase your best</b>Complete a Time Trial to save a local ghost for that exact setup. Compare live splits or hide it in Race Setup.</div>
       <div><b>Take flight</b>Hit the gold ramps at speed. A clean landing gives you an extra burst of turbo.</div>
-      <div><b>Win the tour</b>Score points across four stages. Each round is saved on this device. Press Escape or Ⅱ to pause a solo race.</div>
+      <div><b>Win the tour</b>Score points across five Italian stages, ending in the Dolomites. Each stage is saved on this device; finish to earn a cabinet medal. Press Escape or Ⅱ to pause a solo race.</div>
+      <div><b>Touring setup</b>Choose road, rain or touring tread and standard, firm or soft suspension in Garage for solo driving.</div>
+      <div><b>Changing road</b>Optional weather fronts, damp patches and stretches of loose gravel affect grip. The same conditions apply to every driver along the route.</div>
     </div>`+primary('helpDone','Got it')+'<button class="text-button" id="parentsBtn">For grown-ups</button>',hide,true);
   $('helpDone').onclick=hide;
   $('parentsBtn').onclick=()=>{
     show('For grown-ups','Strada   /   Family play',
       '<p>All six drivers and all five routes are unlocked. There are no ads, purchases, profiles or chat. Every stage is a fictional closed road.</p>'+
-      '<p>Best times, ghosts, the current tour and your settings stay on this device. Explorer is a good starting point for younger drivers.</p>'+
+      '<p>Best times, ghosts, the current tour, trophies and your settings stay on this device. Explorer is a good starting point for younger drivers.</p>'+
       (standalone?'<p>This edition works offline. The hosted game also supports private two-player rooms.</p>':
       '<p>Choose Friends in Race setup and share the invitation code only with someone you know. There is no public matching. Online rooms store race positions and expire after 30 minutes. The next room creation clears expired rooms.</p>')+
       '<p>Strada uses original characters and artwork. Barlow Condensed is provided under the SIL Open Font License.</p>'+
@@ -245,23 +262,36 @@ function standings(c){
     <b>${CARS[id].name}${id===c.car?' · You':''}</b><span class="rank">${c.scores[id]} pts</span></div>`).join('')+'</div>';
 }
 function startRound(){
-  if(!cup){
-    cup={round:0,car:config.car,weather:config.weather,difficulty:config.difficulty,
-      scores:CARS.map(()=>0),standing:CARS.map((_,i)=>i)};
-    save('tour-v1',cup);
-  }
-  startRace({car:cup.car,weather:cup.weather,difficulty:cup.difficulty,mode:3,stage:cup.round});
+  if(!cup){cup=startTour(config);save('tour-v1',cup);}
+  startRace(tourOptions(cup));
+}
+function passport(c){
+  return '<ol class="passport" aria-label="Tour route passport">'+STAGES.slice(0,c.total).map((stage,i)=>{
+    const leg=c.legs.find(record=>record.stage===i);
+    const status=i<c.round?(leg?place(leg.place)+' · '+formatTime(leg.time):'Completed'):
+      i===c.round?'NEXT STAGE':'Upcoming';
+    return '<li class="'+(i<c.round?'completed':i===c.round?'next':'')+'"><b>0'+(i+1)+'</b><span>'+stage.name+'<small>'+stage.short+'</small></span><strong>'+status+'</strong></li>';
+  }).join('')+'</ol>';
+}
+function trophyCabinet(){
+  const cards=trophies.length?trophies.map(t=>'<div class="trophy"><b>'+tourMedal(t.place)+'</b><span>'+
+    CARS[t.car].name+' · '+DIFFICULTIES[t.difficulty].name+'</span><small>'+t.total+' stages · '+t.points+' points · '+place(t.place)+'</small></div>').join(''):'<p>No tours completed yet. Finish a Grand Tour to earn your first medal.</p>';
+  show('Trophy cabinet','Grand Tour / Honours', '<div class="trophies">'+cards+'</div>'+secondary('backToTour','Back to the tour'),tour);
+  $('backToTour').onclick=tour;
 }
 function tour(){
-  const i=cup?.round||0,c=cup||config;
-  show('Grand Tour','Championship   /   Stage '+(i+1)+' of 4',
-    shot(i)+'<p><b>'+CARS[c.car].name+'</b> · '+DIFFICULTIES[c.difficulty].name+' · '+WEATHER[c.weather].name+'</p>'+
-    (cup&&i?standings(cup):'<p>Race all four Italian stages with one driver. Each finish earns <b>12, 9, 7, 5, 3 or 1 point</b>. Ties go to the better finish in the latest race.</p>')+
+  const i=cup?.round||0,c=cup||startTour(config);
+  show('Grand Tour','Italian tour / Stage '+(i+1)+' of '+c.total,
+    shot(i)+'<p><b>'+CARS[c.car].name+'</b> · '+DIFFICULTIES[c.difficulty].name+' · '+WEATHER[c.weather].name+
+    (c.dynamic?' / changing conditions':'')+'<br>'+TYRES[c.tyres].name+' · '+SUSPENSION[c.suspension].name+'</p>'+
     primary('startTour',i?'Continue to '+STAGES[i].short:'Start the tour')+
-    (cup?'<button class="text-button" id="resetTour">Start a new tour</button>':'<p class="hint">Choose a driver in Garage and set your difficulty in Race setup before starting.</p>'));
+    passport(c)+(cup&&i?standings(cup):'<p>Earn <b>12, 9, 7, 5, 3 or 1 point</b> at each finish. Ties go to the better finish in the latest race. From lakeside roads to the alpine pass, the stages become longer and more technical.</p>')+
+    secondary('trophyCabinet','Trophy cabinet')+
+    (cup?'<button class="text-button" id="resetTour">Start a new tour</button>':'<p class="hint">Choose a driver and the touring setup in Garage. Set weather, difficulty and road conditions in Race setup. Your choices are fixed for this tour.</p>'));
   $('startTour').onclick=startRound;
+  $('trophyCabinet').onclick=trophyCabinet;
   if(cup)$('resetTour').onclick=()=>{
-    show('Restart the tour?','Grand Tour','<p>Starting again clears the points from this tour. Your best times stay saved.</p>'+
+    show('Restart the tour?','Grand Tour','<p>Starting again clears the points from this tour. Your best times and earned trophies stay saved.</p>'+
       actions(secondary('cancelTour','Keep tour'),primary('confirmTour','Restart')),tour);
     $('cancelTour').onclick=tour;$('confirmTour').onclick=()=>{cup=null;save('tour-v1',null);home();tour();};
   };
@@ -389,6 +419,7 @@ function pause(){
     race.paused=true;
     show('Pit stop','Race paused',shot(race.opts.stage)+
       '<p>Hold Shift as you turn to drift. Hold Space to use your boost.</p>'+
+      (race.opts.mode===3?'<p>Quit or restart this stage safely. Completed stages and points remain saved.</p>':'')+
       primary('resumeBtn','Resume')+actions(secondary('retryBtn','Restart'),secondary('quitRace','Quit race'))+
       '<button class="text-button" id="raceSound">Sound '+(audio.enabled?'on':'off')+'</button>',resume);
     $('resumeBtn').onclick=resume;$('retryBtn').onclick=()=>startRace(race.opts);
@@ -432,7 +463,8 @@ function advance(dt,inp,remote){
   if(s.event==='ramp')r.moments.add('jump');
   if(r.ai.length)updateRivals(r.ai,s,r.opts,dt,r.track,oncoming);
   if(others.length&&!room){
-    const impact=resolveContacts(s,others,r.contacts,r.track.length*SEGMENT,r.opts.weather);
+    const condition=conditionAt(r.opts,s.distance,r.track.length*SEGMENT);
+    const impact=resolveContacts(s,others,r.contacts,r.track.length*SEGMENT,condition.surface!=='Asphalt'&&condition.strength>.25&&condition.weather!==3?1:condition.weather);
     if(impact===2)r.moments.add('crash');
     if(impact&&!s.event){
       r.effect=impact===2?(s.spinLeft>0?'SPIN OUT':'HARD HIT'):'CONTACT';
@@ -511,11 +543,20 @@ function runFrame(now,r){
   const recoveryHint=recovery==='steer'
     ?(touch()?(side?'Turn the wheel '+side.toLowerCase()+' to rejoin':'Turn the wheel to rejoin'):side==='LEFT'?'Steer left (A / ←) to rejoin':side==='RIGHT'?'Steer right (D / →) to rejoin':'Steer (A / D or ← / →) to rejoin')
     :recovery==='traffic'?'Traffic hit · rejoining automatically…':recovery==='auto'?'Waiting for a clear lane…':recovery==='settling'?'Recovering from impact…':'';
+  const condition=conditionAt(r.opts,r.state.distance,r.track.length*SEGMENT);
+  if(dynamicEnabled(r.opts)&&!waiting&&!recovery){
+    const future=conditionAt(r.opts,r.state.distance+8500,r.track.length*SEGMENT);
+    const next=conditionLabel(future),current=conditionLabel(condition);
+    if(next!==current&&next!==r.roadWarning&&r.noticeUntil<r.clock){
+      announce(next+' ahead · adjust speed',2.2);r.roadWarning=next;
+    }
+    if(next===current)r.roadWarning=null;
+  }
   const message=room?.closed?(room.closeReason==='left'?'Your friend left. Finish this run!':'Online room ended. Finish this run locally!'):room?.offline?'Connection lost. Reconnecting…':
     waiting?(DIFFICULTIES[r.opts.difficulty].auto?'Explorer · Auto gas on':touch()?'Hold GAS to go':'Hold W / ↑ to accelerate'):
     recoveryHint||(r.clock<r.noticeUntil?r.notice:'');
   const display={touch:touch(),pauseBottom:r.pauseBottom,notice:message,spark:Math.max(0,1-(r.effectUntil-r.clock)/.72),speaker:message===r.notice?r.speaker:null,effect:r.clock<r.effectUntil?r.effect:'',
-    bend:!waiting&&!recovery&&r.count<-.65?cornerNote(r.track,r.state.distance,r.state.speed,r.opts.weather):null,
+    bend:!waiting&&!recovery&&r.count<-.65?cornerNote(r.track,r.state.distance,r.state.speed,condition.weather,condition.grip/(WEATHER[condition.weather].grip)):null,
     countdown:waiting?String(tick):r.count>-.65?'VIA!':''};
   const others=room?remote:r.roadCars.length?[...r.ai,...r.roadCars]:r.ai;
   if(!waiting){
@@ -539,7 +580,7 @@ function runFrame(now,r){
 function finish(){
   const {state:s,opts:o,ai}=race;
   keys.reset();audio.finish();
-  const bestKey=['best-v2',o.stage,o.car,o.weather,o.difficulty,o.mode].join('-')+(o.traffic===1?'-traffic':'');
+  const bestKey=['best-v2',o.stage,o.car,o.weather,o.difficulty,o.mode].join('-')+(o.traffic===1?'-traffic':'')+setupSuffix(o);
   const old=Number(read(bestKey))||Infinity;
   if(s.elapsed<old)save(bestKey,s.elapsed);
   const order=raceOrder(ai,s,o.car),pos=order.indexOf(o.car)+1;
@@ -554,11 +595,18 @@ function finish(){
     else if(race.ghost)summary='<p>Ghost best: '+formatTime(race.ghost.time)+'</p>';
   }
   if(o.mode===3){
-    cup=nextRound(cup,order);
-    done=cup.round===4;
+    cup=finishLeg(cup,order,s.elapsed);
+    done=cup.round===cup.total;
     if(done)title=cup.standing[0]===o.car?'Grand Tour champion!':place(cup.standing.indexOf(o.car)+1)+' overall!';
-    summary='<p>'+place(pos)+' at '+STAGES[o.stage].short+' · +'+POINTS[pos-1]+' points</p>'+standings(cup);
-    if(done)cup=null;
+    summary='<p>'+place(pos)+' at '+STAGES[o.stage].short+' · +'+POINTS[pos-1]+' points</p>'+standings(cup)+passport(cup);
+    if(done){
+      const medal=tourMedal(cup.standing.indexOf(o.car)+1);
+      trophies=awardTrophy(trophies,cup);
+      const kept=save(TOUR_ARCHIVE,trophies);
+      summary='<div class="trophy earned" id="earnedTrophy"><b>'+medal+' medal</b><span>'+cup.scores[o.car]+' points across '+cup.total+' stages</span><small>'+
+        (kept?'Saved in your trophy cabinet':'Trophy available until this page is closed')+'</small></div>'+summary;
+      cup=null;
+    }
     if(!save('tour-v1',cup)&&!done)summary+='<p>Tour progress is available until this page is closed.</p>';
   }
   const facts='<div class="driver-result"><i class="portrait" '+avatar(o.car)+'></i><div><h3>'+CARS[o.car].name+'</h3><span>'+STAGES[o.stage].name+'</span></div></div>'+

@@ -10,10 +10,10 @@ The project lives in `strada-grand-tour-cloudflare/strada-grand-tour`. Run the f
 | --- | --- |
 | Rivals | Race five computer drivers on a stage of your choice. |
 | Time trial | Improve your best time for this driver, stage, difficulty and weather. |
-| Grand Tour | Carry one driver through Lake Garda, the Po Valley, the Tuscan hills and the mountain pass. The game saves after each stage. |
+| Grand Tour | Carry one driver through five classic Italian road stages, from Lake Garda to the Dolomite switchbacks. The route passport, standings and points save after each stage; finish to earn a medal in the local trophy cabinet. Existing four-stage tours can still be finished. |
 | Friends | Race one invited friend on the hosted version. The host chooses the stage, weather and difficulty. |
 
-A Grand Tour awards 12, 9, 7, 5, 3 and 1 point by finishing position. The most recent finish breaks ties. Resume the current tour from the main menu. Changing Quick Race settings leaves an existing tour intact.
+A Grand Tour awards 12, 9, 7, 5, 3 and 1 point by finishing position. The most recent finish breaks ties. Resume the current tour from the main menu. Changing Quick Race settings leaves an existing tour intact. A new tour locks the selected driver, difficulty, weather, traffic, tyres, suspension and road-condition choice for all five stages. Quitting/restarting a stage does not discard completed legs; starting a new tour asks for confirmation. The trophy cabinet retains the twelve latest completed tours on the device, including podium medals and finisher awards.
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
@@ -83,7 +83,8 @@ Before a release, try wheel and pedal input together on a physical tablet, pause
   **Oncoming traffic** is optional in quick races; orange triangles on the
   desktop radar and a warning on both desktop and touch mark approaching cars.
   After a hard traffic crash, the game automatically puts you back in the race.
-  Friends retains its original four courses and three weather settings.
+  Friends retains its original four courses and three weather settings, with the original shared handling and no solo tuning or dynamic conditions.
+- Solo **Garage** adds driver-specific acceleration, braking and drift feel, road/rain/touring tread, and standard/firm/soft suspension. Each is a trade-off, not a universal upgrade. Optional **Changing** conditions in Race Setup apply the same fixed route-distance weather fronts, wet patches and gravel sections to all drivers, with visible road textures and advance cues. Static conditions remain the default. Best times and ghosts are separated by the actual setup and conditions; previous standard Nico fixed-road records remain compatible.
 
 - Cycle Chase, Overhead and Cockpit with **C**. TV is reserved for post-race
   highlights: jumps, clean passes, major impacts and the finish. Skip to your

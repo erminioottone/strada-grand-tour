@@ -9,8 +9,9 @@ async function instrumentRace(page){
     if(source.split(marker).length!==2)throw new Error('Race instrumentation point moved');
     await route.fulfill({response,body:source.replace(marker,marker+`
       const test=window.stradaTest??={};
-      test.state={stage:r.opts.stage,weather:r.opts.weather,mode:r.opts.mode,
-        difficulty:r.opts.difficulty,count:r.count,time:r.clock,distance:r.state.distance,ghostTime:r.ghost?.time??null,
+      test.state={car:r.opts.car,stage:r.opts.stage,weather:r.opts.weather,mode:r.opts.mode,
+        difficulty:r.opts.difficulty,tyres:r.opts.tyres,suspension:r.opts.suspension,dynamic:r.opts.dynamic,
+        condition:conditionLabel(conditionAt(r.opts,r.state.distance,r.track.length*SEGMENT)),count:r.count,time:r.clock,distance:r.state.distance,ghostTime:r.ghost?.time??null,
         oncoming:r.roadCars?.map(c=>({id:c.trafficId,distance:c.distance}))||[],
         spinning:r.state.spinLeft>0,crash:r.state.crash??null,speed:r.state.speed,x:r.state.x};
       if(test.finishOnce&&r.count<=0){
@@ -21,6 +22,10 @@ async function instrumentRace(page){
         test.jumpOnce=false;
         Object.assign(r.state,{x:0,distance:124*SEGMENT+190,speed:4600,turn:0,slide:0,lateral:0,air:0,jump:0});
         for(let i=0;i<r.ai.length;i++)r.ai[i].distance=29000+i*900;
+      }
+      if(test.roadAt&&r.count<=0){
+        Object.assign(r.state,{x:0,distance:r.track.length*SEGMENT*test.roadAt,speed:3700});
+        test.roadAt=0;
       }
       if(test.trafficAt&&r.count<=0){
         Object.assign(r.state,{x:.46,distance:test.trafficAt,speed:4600});
@@ -357,4 +362,100 @@ test('the snowy Dolomite hairpin gives a visible low-grip warning on turn-in',as
     await page.evaluate(()=>{window.stradaTest.gripOnce=true;});
     await expect.poll(()=>page.evaluate(()=>window.gripSeen)).toBe(true);
   }finally{await page.keyboard.up('d');}
+});
+
+test('Grand Tour passport survives reload and cancellation, completes five stages and saves the trophy',async ({page})=>{
+  test.setTimeout(100000);
+  const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.emulateMedia({reducedMotion:'reduce'});await instrumentRace(page);
+  await page.goto('/');
+  await page.locator('#garageNav').click();
+  await page.getByRole('button',{name:'Choose Enzo'}).click();
+  await page.getByRole('button',{name:'Rain tread'}).click();
+  await page.getByRole('button',{name:'Firm',exact:true}).click();
+  await page.locator('#garageBack').click();
+  await page.locator('#setupBtn').click();
+  await page.getByRole('button',{name:'Changing',exact:true}).click();
+  await page.locator('#setupBack').click();
+  await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 1 of 5');
+  await expect(page.locator('.passport li')).toHaveCount(5);
+  await page.locator('#startTour').click();
+  const state=()=>page.evaluate(()=>window.stradaTest?.state);
+  await expect.poll(state).toMatchObject({stage:0,car:5,weather:0,dynamic:1,tyres:1,suspension:1,mode:3});
+  await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
+  await expect(page.locator('#againBtn')).toBeVisible();
+  await expect(page.locator('#againBtn')).toHaveText(/Next stage/);
+  const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('strada-tour-v1')));
+  expect(await saved()).toMatchObject({round:1,car:5,total:5,dynamic:1,tyres:1,suspension:1});
+  await page.locator('#garageBtn').click();
+  await page.reload();
+  await page.locator('#cupBtn').click();
+  await expect(page.getByRole('dialog')).toContainText('Stage 2 of 5');
+  await page.locator('#resetTour').click();
+  await page.locator('#cancelTour').click();
+  expect((await saved()).round).toBe(1);
+  await page.locator('#startTour').click();
+  await expect.poll(state).toMatchObject({stage:1,dynamic:1,tyres:1,suspension:1});
+  await page.locator('#pauseBtn').click();
+  await page.locator('#quitRace').click();
+  expect((await saved()).round).toBe(1);
+  await page.locator('#cupBtn').click();await page.locator('#startTour').click();
+  for(let stage=1;stage<5;stage++){
+    await expect.poll(state).toMatchObject({stage,dynamic:1,tyres:1,suspension:1});
+    await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
+    if(stage<4){
+      await expect.poll(async()=> (await saved())?.round).toBe(stage+1);
+      await expect(page.locator('#againBtn')).toBeVisible();
+      await expect(page.locator('#againBtn')).toHaveText(/Next stage/);
+      await page.locator('#againBtn').click();
+    }
+  }
+  await expect(page.locator('#earnedTrophy')).toContainText('Saved in your trophy cabinet');
+  expect(await saved()).toBeNull();
+  const earned=await page.evaluate(()=>JSON.parse(localStorage.getItem('strada-trophies-v1')));
+  expect(earned[0]).toMatchObject({car:5,place:1,points:60,total:5});
+  await page.locator('#garageBtn').click();await page.reload();await page.locator('#cupBtn').click();
+  await page.locator('#trophyCabinet').click();
+  await expect(page.getByRole('dialog')).toContainText('Gold');
+  await expect(page.getByRole('dialog')).toContainText('60 points');
+  expect(errors).toEqual([]);
+});
+
+test('changing road conditions are visible in every driving camera, pause and replay reuse the route location',async ({page})=>{
+  test.setTimeout(65000);
+  const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.emulateMedia({reducedMotion:'reduce'});await instrumentRace(page);
+  await page.goto('/');
+  await page.locator('#setupBtn').click();
+  await page.getByRole('button',{name:'Cortina → Falzarego'}).click();
+  await page.getByRole('button',{name:'Changing',exact:true}).click();
+  await page.locator('#trafficOptions').getByRole('button',{name:'On',exact:true}).click();
+  await page.locator('#modeOptions').getByRole('button',{name:'Time trial'}).click();
+  await page.locator('#driveSetup').click();
+  const state=()=>page.evaluate(()=>window.stradaTest?.state);
+  await expect.poll(state).toMatchObject({stage:4,dynamic:1});
+  await page.evaluate(()=>{window.stradaTest.roadAt=.23;});
+  await expect.poll(state).toMatchObject({condition:'Wet patch',dynamic:1});
+  for(const view of ['overhead','cockpit','chase']){
+    await page.locator('#cameraBtn').click();
+    await expect(page.locator('#race')).toHaveAttribute('data-camera',view);
+    await expect.poll(state).toMatchObject({condition:'Wet patch'});
+  }
+  await page.locator('#pauseBtn').click();
+  const paused=await state();
+  await page.waitForTimeout(300);
+  expect((await state()).distance).toBe(paused.distance);
+  await page.locator('#resumeBtn').click();
+  await page.evaluate(()=>{window.stradaTest.roadAt=.56;});
+  await expect.poll(state).toMatchObject({condition:'Gravel'});
+  await page.evaluate(()=>{window.stradaTest.roadAt=.73;});
+  await expect.poll(state).toMatchObject({condition:'Rain front'});
+  await page.evaluate(()=>{window.stradaTest.finishOnce=true;});
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(await page.evaluate(()=>Number(localStorage.getItem('strada-best-v2-4-0-0-0-0-traffic-tour2-0-0-1')))).toBeGreaterThan(0);
+  await page.locator('#watchHighlights').click();
+  await expect(page.locator('#race')).toHaveAttribute('data-camera','tv');
+  await page.getByRole('button',{name:'Skip highlights'}).click();
+  expect(errors).toEqual([]);
 });

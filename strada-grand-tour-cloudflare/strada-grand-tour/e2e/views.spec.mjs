@@ -190,3 +190,39 @@ test('the personal ghost renders in all three driving cameras without changing t
   });
   expect(visible.every(x=>x>50)).toBe(true);
 });
+
+for(const {name,...layout} of layouts)test('changing weather and world-space road patches render across all stages and cameras on '+name,async ({browser,baseURL})=>{
+  test.setTimeout(90000);
+  const context=await browser.newContext(layout);
+  try{
+    const page=await context.newPage();await page.goto(baseURL);
+    const checked=await page.evaluate(async useTouch=>{
+      const [{CARS,STAGES,WEATHER,SEGMENT,buildTrack,startDriver,createRivals,stepPhysics},{Renderer},{drawHUD},{conditionAt}]=await Promise.all([
+        import('/data.js'),import('/render.js'),import('/hud.js'),import('/conditions.js')]);
+      const panorama=new Image();panorama.src='/media/italia.webp';await panorama.decode();
+      const renderer=new Renderer(document.createElement('canvas'),panorama);
+      let count=0;
+      for(const stage of STAGES.keys())for(const weather of WEATHER.keys()){
+        const track=buildTrack(stage),end=track.length*SEGMENT;
+        for(const portion of [.21,.56,.73]){
+          const car=(count+weather+stage)%CARS.length;
+          const settings={stage,weather,car,mode:1,difficulty:count%3,dynamic:1,tyres:stage%3,suspension:weather%3};
+          const state={...startDriver(-.15),distance:Math.floor(portion*end),speed:4000,elapsed:12};
+          const pack=createRivals(car).map((a,i)=>({...a,distance:state.distance+i*1100-250,speed:4300}));
+          const s=stepPhysics(state,{gas:true,steer:.1},settings,1/60,track,pack);
+          const condition=conditionAt(settings,s.distance,end);
+          if(condition.surface==='Asphalt'&&portion<.7)throw Error('Missing road patch');
+          for(const view of [0,1,2,3]){
+            renderer.resetMotion();renderer.render(s,{...settings,view},track,pack,13+count/60);
+            drawHUD(renderer.ctx,renderer.w,renderer.h,s,settings,track,pack,null,{touch:useTouch,notice:'',countdown:''});
+            const pixel=renderer.ctx.getImageData(Math.floor(renderer.canvas.width*.5),Math.floor(renderer.canvas.height*.53),1,1).data;
+            if(!pixel[0]&&!pixel[1]&&!pixel[2])throw Error('Black frame');
+            count++;
+          }
+        }
+      }
+      return count;
+    },!!layout.hasTouch);
+    expect(checked).toBe(240);
+  }finally{await context.close();}
+});

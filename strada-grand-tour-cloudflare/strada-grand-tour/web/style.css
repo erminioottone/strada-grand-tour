@@ -72,7 +72,7 @@ legend{font-size:20px;margin-bottom:7px;color:var(--muted)}
 .selected span{background:var(--gold);color:var(--ink)}
 .driver-info{display:grid;grid-template-columns:1fr 1fr;gap:15px;align-items:center;margin-top:17px}
 .driver-info p{margin:6px 0;font-style:italic}
-.bar{margin:5px 0;letter-spacing:.035em;color:var(--muted);display:grid;grid-template-columns:87px 1fr;align-items:center}
+.bar{margin:5px 0;letter-spacing:.035em;color:var(--muted);display:grid;grid-template-columns:105px 1fr;gap:5px;align-items:center}
 .bar b{height:9px;background:#07152c;border-radius:9px;overflow:hidden}
 .bar i{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,#1fb6ce,#65f1cd)}
 .routes{grid-template-columns:repeat(4,1fr)}
@@ -161,3 +161,23 @@ legend{font-size:20px;margin-bottom:7px;color:var(--muted)}
 #stageOptions .route:last-child{grid-column:span 2}
 @media(min-width:730px){#stageOptions{grid-template-columns:repeat(5,minmax(0,1fr))}#stageOptions .route:last-child{grid-column:auto}#stageOptions .route strong{font-size:clamp(15px,2.4vw,25px)}}
 #ghostSetup small{display:block;color:var(--muted);margin:-4px 0 11px;font-size:13px}
+/* A route passport and period-style honour plaques, within Strada's palette. */
+.garage-setup{border-top:1px solid var(--edge);margin-top:15px;padding-top:13px}
+.garage-setup h3{margin-bottom:10px}
+.garage-setup .choices button{font-size:clamp(16px,2.1vw,21px)}
+.passport{list-style:none;padding:0;margin:13px 0;display:grid;gap:4px}
+.passport li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:8px;
+  padding:7px 10px;border:1px solid #d5c29340;border-radius:8px;background:#ffffff08;font-size:13px}
+.passport li>b{color:#dfc68b;font:25px/1 var(--font)}
+.passport li strong{font-size:11px;text-align:right;color:#c6d9eb}
+.passport li small{font-size:10px;letter-spacing:0;margin-top:3px}
+.passport .next{border-color:#e4be66;background:#c8a5561c}
+.passport .next strong{color:#ffdc84}
+.passport .completed strong{color:#9eedd3}
+.trophies{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.trophy{display:grid;gap:4px;padding:13px;border:1px solid #c7a86f;color:#f8e6bf;
+  background:linear-gradient(135deg,#594327,#252a32);border-radius:11px;text-align:center}
+.trophy>b{font:30px/1 var(--font);text-transform:uppercase;color:#ffdd88}
+.trophy>small{font-size:11px;letter-spacing:0;color:#e5d4af}
+.trophy.earned{margin:12px 0}
+dialog .eyebrow{padding-right:34px}

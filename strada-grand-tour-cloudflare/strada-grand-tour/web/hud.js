@@ -1,5 +1,6 @@
 import {CARS,STAGES,SEGMENT,formatTime,clamp} from './data.js';
 import {gradient,oval,polygon} from './art.js';
+import {conditionAt,conditionLabel,dynamicEnabled} from './conditions.js';
 
 export function label(g,value,x,y,px,fill='#fff',align='left',max=900){
   g.fillStyle=fill;g.textAlign=align;g.textBaseline='middle';
@@ -78,6 +79,13 @@ export function drawHUD(g,W,H,s,settings,track,others,crew,display){
   g.fillStyle='#06132c';g.fillRect(left+5,57,pw-10,8);
   g.fillStyle='#28dece';g.fillRect(left+5,57,(pw-10)*progress,8);
   oval(g,left+5+(pw-10)*progress,61,6,6,'#ffffff');
+  if(settings.tourLeg){
+    label(g,'STAGE '+settings.tourLeg+'/'+settings.tourTotal,left+6,76,13,'#fff0c7','left');
+  }
+  if(dynamicEnabled(settings)){
+    const road=conditionAt(settings,s.distance,track.length*SEGMENT);
+    label(g,conditionLabel(road).toUpperCase(),left+pw-5,76,14,road.surface==='Asphalt'?'#dceefa':'#ffe6a1','right',pw-(settings.tourLeg?85:12));
+  }
   const timerY=Math.max(22,((display.pauseBottom||0)+5)/zoom);
   tile(g,w-compactWidth(compact),timerY,compact?129:161,54);
   label(g,formatTime(s.elapsed),w-(compact?147:168),timerY+26,compact?30:37,'white','center');
