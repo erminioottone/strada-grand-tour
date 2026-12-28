@@ -1,4 +1,6 @@
 import {gripCue} from './grip.js';
+import {conditionAt,dynamicEnabled} from './conditions.js';
+import {driverTuning} from './tuning.js';
 
 // Distances stay in the original Worker's units. The renderer uses metres.
 export const SEGMENT = 200;
@@ -60,7 +62,7 @@ export function buildTrack(stage){
 }
 // Curves are previewed far enough ahead to react at racing speed, without
 // flashing a callout for every tiny change in the road.
-export function cornerNote(track,distance,speed,weather){
+export function cornerNote(track,distance,speed,weather,roadGrip=1){
   if(speed<1750)return null;
   const start=Math.floor(distance/SEGMENT);
   const look=Math.round(clamp(speed/SEGMENT*1.35,20,43));
@@ -71,7 +73,7 @@ export function cornerNote(track,distance,speed,weather){
   if(count<7)return null;
   const bend=sum/count, strength=Math.abs(bend);
   if(strength<.53)return null;
-  const brakeAt=6800*Math.sqrt((weather===3?.43:weather===1?.59:.77)/strength);
+  const brakeAt=6800*Math.sqrt((weather===3?.43:weather===1?.59:.77)*roadGrip/strength);
   return {direction:bend>0?'RIGHT':'LEFT',tight:strength>.91,brake:speed>brakeAt};
 }
 export function startDriver(x=0){
@@ -87,9 +89,10 @@ export function createRivals(car){
 // Brake, gas and steering remain independent for multi-touch. Consume every
 // crossed segment once, even on a slow frame or under boost.
 export function stepPhysics(state,input,settings,dt,track,others=[]){
-  const d=DIFFICULTIES[settings.difficulty],c=CARS[settings.car],weather=WEATHER[settings.weather];
+  const d=DIFFICULTIES[settings.difficulty],c=CARS[settings.car];
+  const condition=conditionAt(settings,state.distance,track.length*SEGMENT), tune=driverTuning(settings,condition);
   const max=6800*d.speed*c.pace;
-  const snow=settings.weather===3;
+  const snow=condition.weather===3;
   const idx=Math.min(track.length-1,Math.floor(state.distance/SEGMENT));
   const curve=track[idx].curve;
   const s={...startDriver(),...state};
@@ -102,7 +105,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const drift=input.drift&&Math.abs(target)>.15&&s.speed>.38*max&&!s.air&&!offroad;
   const draft=others.some(o=>!o.oncoming&&o.distance>s.distance+380&&o.distance<s.distance+3600&&Math.abs(o.x-s.x)<.26);
   const entering=Math.abs(target)>Math.abs(s.turn);
-  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?11.2:13.6)));
+  s.turn+=(target-s.turn)*(1-Math.exp(-dt*(entering?11.2:13.6)*tune.response));
   s.settle*=Math.exp(-dt*11);
   s.drafting=draft&&s.speed>max*.5&&!offroad;
   s.drifting=!!drift;
@@ -112,8 +115,8 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   if(manual&&!s.pad) s.charge=Math.max(0,s.charge-32*dt);
   if(!s.boosting) s.charge=Math.min(100,s.charge+c.charge*dt*((drift?(settings.car===5?42:32):0)+(s.drafting?16:0)));
   const limit=Math.min(d.auto?6800:7300,max*(s.boosting?1.32:s.drafting?1.065:1));
-  const brakingGrip=snow?.65:settings.weather===1?.89:1;
-  let acceleration=(gas?(snow?.43:.51):-.17)+(s.boosting?(snow?.64:.76):0)-
+  const brakingGrip=condition.brake*tune.brake;
+  let acceleration=(gas?(.51-.08*condition.winter)*tune.accel:-.17)+(s.boosting?(snow?.64:.76):0)-
     (input.brake?1.15*brakingGrip:0)-(drift?.11:0);
   if(s.skid>0)acceleration=Math.min(acceleration,s.spinLeft>0?-.21:.10);
   if(s.speed>limit) acceleration=Math.min(acceleration,-.54);
@@ -124,7 +127,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   }
   s.speed=clamp(s.speed+acceleration*max*dt,0,Math.max(limit,s.speed));
   const ratio=s.speed/max;
-  const traction=c.grip*weather.grip*d.grip;
+  const traction=c.grip*condition.grip*d.grip*tune.grip;
   // Make low-speed corrections useful, soften the first steering input at
   // speed, and keep straight-line steering crisp even in the rain.
   const steering=s.turn*(.89+.11*Math.abs(s.turn));
@@ -139,9 +142,9 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   const weightTransfer=!s.air&&!offroad&&ratio>.34?(input.brake?.115:!gas&&!s.boosting?.058:0):0;
   // On low grip, hard power and a fast steering input share the same tire
   // capacity. A gentle lift gives turn-in back without instantly stopping a slide.
-  const powerPush=(!d.auto&&gas&&!drift)?(1-weather.grip)*clamp(ratio-.33,0,1)*(snow?.35+Math.abs(s.turn)*.47:.08+Math.abs(s.turn)*.10):0;
+  const powerPush=(!d.auto&&gas&&!drift)?(1-condition.grip)*clamp(ratio-.33,0,1)*(snow?.35+Math.abs(s.turn)*.47:.08+Math.abs(s.turn)*.10):0;
   Object.assign(s,gripCue(s,{load,curve,ratio,powerPush,weightTransfer,steer,outward,offroad}));
-  const grip=(drift?(snow?.99:1.17):1-slip*.24+weightTransfer)-powerPush;
+  const grip=(drift?(snow?.99:1.17)*tune.drift:1-slip*.24+weightTransfer)-powerPush;
 
   const desired=(steer*grip*(s.spinLeft>0?.23:s.skid>0?.66:1)-outward-alignment)*(s.air?.33:1);
   const recovery=s.air?1.5:offroad?4.5:drift?3.7:(9.4+1.6*traction)*(1-.53*slip)*(snow?.68:1);
@@ -149,7 +152,7 @@ export function stepPhysics(state,input,settings,dt,track,others=[]){
   if(!s.speed&&!s.air)s.lateral=0;
   s.x=clamp(s.x+(s.lateral+s.bump)*dt,-1.16,1.16);
   if(Math.abs(s.x)>=1.16&&s.x*s.lateral>0)s.lateral=0;
-  const yaw=(drift?s.turn*.66:s.turn*.18-outward*(.19+slip*.28))*Math.min(1,ratio);
+  const yaw=(drift?s.turn*.66*tune.drift:s.turn*.18-outward*(.19+slip*.28))*Math.min(1,ratio);
   s.slide+=(yaw-s.slide)*(1-Math.exp(-dt*(drift?4.8:7.8*(1-.49*slip))));
   s.distance=Math.min(track.length*SEGMENT,s.distance+s.speed*dt);
   s.elapsed+=dt;
@@ -191,7 +194,7 @@ export const RIVAL_STYLES=Object.freeze([
   {name:'Wide entry',    look:21,anticipate:.50,inside:.25,setup:.20,passLook:175,wait:42,lineWeight:.24,gap:21},
 ].map(style=>Object.freeze(style)));
 export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
-  const d=DIFFICULTIES[settings.difficulty], snow=settings.weather===3, wet=settings.weather===1||snow;
+  const d=DIFFICULTIES[settings.difficulty];
   const base=6800*d.speed*CARS[settings.car].pace;
   // Everyone makes decisions from the same frame, not from half-updated cars.
   const snapshot=[state,...ai,...oncoming].filter(car=>!car.finished).map(car=>({
@@ -201,6 +204,8 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
     if(a.finished) continue;
     tickContact(a,dt);
     const k=Math.min(track.length-1,Math.floor(a.distance/SEGMENT));
+    const condition=conditionAt(settings,a.distance,track.length*SEGMENT);
+    const snow=condition.weather===3, wet=condition.weather===1||snow||condition.strength>.3;
     const bend=track[k].curve;
     const style=RIVAL_STYLES[a.car]??RIVAL_STYLES[0];
     const look=Math.round(style.look*(snow?1.27:wet?1.12:1));
@@ -216,8 +221,9 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
     const headroom=clamp((7300/base-1)/.14,.28,1);
     const pace=(a.pace-1+challenge)*headroom;
     const straightSpeed=base*(1+pace+surge*.066+pull);
-    const bendCost=snow?.072:.035;
-    const freeSpeed=Math.min(7300,straightSpeed*(1-bendCost*Math.abs(bend)));
+    const bendCost=(snow?.072:.035)*(1+condition.strength*.45);
+    const weatherCost=dynamicEnabled(settings)?1-(1-condition.grip)*.16:1;
+    const freeSpeed=Math.min(7300,straightSpeed*(1-bendCost*Math.abs(bend))*weatherCost);
     let targetSpeed=Math.min(freeSpeed,straightSpeed*(1-bendCost*brakeBend));
     const entry=Math.sign(ahead)*Math.max(0,Math.abs(ahead)-Math.abs(bend));
     const lane=clamp(.48*Math.sin(a.distance/11900+grid*2.7)+bend*style.inside-entry*style.setup,
@@ -312,7 +318,7 @@ export function updateRivals(ai,state,settings,dt,track,oncoming=[]){
       a.passHold=0;a.passTarget=null;
     }
     const change=targetSpeed-a.speed;
-    const brake=targetSpeed<freeSpeed?(wet?1.05:1.28):.72;
+    const brake=(targetSpeed<freeSpeed?(wet?1.05:1.28):.72)*(1-condition.strength*.12);
     a.speed+=clamp(change,-base*brake,base*.49)*Math.min(1,dt*(targetSpeed<freeSpeed?4:Math.abs(change)<base*.13?4:1));
     a.speed=clamp(a.speed-(a.spinLeft>0?base*.46*dt:0),0,7300);
     const wanted=clamp((desired-a.x)*(a.passHold?3.5:2.45),-1,1);

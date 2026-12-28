@@ -1,5 +1,6 @@
 import {STAGES,CARS,SEGMENT,METRES,HALF_ROAD,clamp,contactView} from './data.js';
 import {drawCar} from './cars.js';
+import {conditionAt,surfaceAt,dynamicEnabled} from './conditions.js';
 import {polygon,oval,gradient,hash,environmentArt,drawGate,drawToken} from './art.js';
 
 const mix=(a,b,t)=>a+(b-a)*t;
@@ -211,7 +212,7 @@ export class Renderer {
       }
     }
   }
-  ground(lines,stage,weather,cam,end,visibility,view){
+  ground(lines,stage,weather,cam,end,visibility,view,settings){
     const g=this.ctx,W=this.w,H=this.h,s=STAGES[stage],wet=weather===1,snow=weather===3;
     const road=gradient(g,0,H*.385,0,H*.66,...(snow?['#cbd2d6','#a5b1bd','#7a8998','#607084']:wet?['#c8d6e5','#657a97','#45516e','#2f415d']:['#bcb7b3','#827e83','#5c5b67','#454557']));
     const u=cam.u;
@@ -254,6 +255,15 @@ export class Renderer {
       for(const n of group){
         const p=lines[n],q=lines[n+1],i=p.index;
         if(i-u>90)continue;
+        if(dynamicEnabled(settings)){
+          const surface=surfaceAt(settings,i/end);
+          if(surface.strength>.015){
+            const alpha=Math.round(surface.strength*195).toString(16).padStart(2,'0');
+            roadStrip(g,p,q,-.985,.985,(surface.name==='Gravel'?'#9c8565':'#3e5a72')+alpha);
+            for(const lane of [-.80,-.22,.37,.79])if((i+Math.round(lane*13))%3===0)
+              roadStrip(g,p,q,lane,lane+.05,(surface.name==='Gravel'?'#e4d7b6':'#b8e4f4')+'62');
+          }
+        }
         for(const lane of [-.89,.8])roadStrip(g,p,q,lane,lane+.1,'#2d293817');
         if(Math.floor(i/3)%2!==0){
           roadStrip(g,p,q,-1.124,-1.012,'#ee4538');
@@ -475,6 +485,11 @@ export class Renderer {
   }
   render(state,settings,track,others,clock){
     const g=this.ctx,W=this.w,H=this.h;
+    const condition=conditionAt(settings,state.distance,track.length*SEGMENT);
+    // Keep base options for projected road sections; the local weather is
+    // calculated from the recorded road position, including in TV replays.
+    const roadSettings=settings;
+    settings={...settings,weather:condition.weather};
     const dt=clamp(clock-this.last,0,.1);this.last=clock;
     this.boost+=((state.boosting?1:0)-this.boost)*(1-Math.exp(-dt*5));
     const reduce=this.motionPreference?.matches;
@@ -495,11 +510,18 @@ export class Renderer {
     const scenery=STAGES[settings.stage].art??settings.stage;
     if(settings.view===1)this.overheadTerrain(lines,scenery,settings.weather);
     else this.sky(cam,scenery,settings.weather);
-    this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility,settings.view);
+    this.ground(lines,settings.stage,settings.weather,cam,track.length,visibility,settings.view,roadSettings);
     this.scenery(lines,settings,cam,clock,track,others,state,visibility);
     if(settings.view===3)this.televisionCars(cam,state,track,settings,others,clock);
     if(settings.weather!==0){
       g.fillStyle=settings.weather===3?'#dcebf044':settings.weather===1?'#24437842':'#ed65312d';g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
+    }
+    if(dynamicEnabled(roadSettings)&&condition.visibility<1){
+      // Distant mist softens the view but keeps the immediate driving line
+      // and the HUD clear. All scenery remains projected from track space.
+      const haze=Math.round((1-condition.visibility)*210).toString(16).padStart(2,'0');
+      g.fillStyle=gradient(g,0,0,0,H*.76,'#d7e4ea'+haze,'#d7e4ea'+haze,'#d7e4ea00');
+      g.fillRect(-W*.1,-H*.1,W*1.2,H*1.2);
     }
     if(settings.view===1)this.overheadRaceMarkers(cam,state,track,settings,others);
     else if(settings.view===0)this.player(cam,state,track,settings,clock);
